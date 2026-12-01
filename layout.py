@@ -11,7 +11,7 @@ import analyzer
 import fftools
 
 GW, GH = analyzer.W, analyzer.H     # 분석 격자 320x180
-LAYOUT_VERSION = 8                  # 크롭 계산 방식이 바뀌면 올림 → 저장된 자동 결과를 다시 계산
+LAYOUT_VERSION = 9                  # 크롭 계산 방식이 바뀌면 올림 → 저장된 자동 결과를 다시 계산
 ACT = 0.01          # 줄·칸이 '움직인다'로 볼 비율 (내용이 시작되는 곳 찾기)
 STILL = 0.03        # 이 비율 미만만 움직이면 '가만히 있는' 화면 요소로 봄 (녹화 잡음 허용)
 ROW_STILL = 0.12    # 위·아래 가로 띠(상태바·내비바)는 깜빡이는 작은 표시(녹화 중 알약 등)까지 허용
@@ -440,7 +440,7 @@ def trim_bars(path, plan, job=None):
         for dk in range(1, 5):
             near[dk:] |= pure[:-dk]
             near[:-dk] |= pure[dk:]
-        ui = (exact >= 0.6) & (pure | ((flat >= 0.2) & (near | (detail >= 0.01))))
+        ui = (exact >= 0.6) & (pure | (flat >= 0.5) | ((flat >= 0.2) & (near | (detail >= 0.01))))
         edge = np.zeros(H)
         edge[1:] = (np.abs(f0[1:] - f0[:-1]) > EDGE).mean(axis=1)           # edge[r] = r-1 과 r 사이
         jump = np.zeros(H)
@@ -712,13 +712,16 @@ def make_fold_browser_sample(path, live=False):
              ",drawbox=x=0:y=370:w=540:h=110:c=0x222222:t=fill,drawbox=x=10:y=376:w=80:h=22:c=0x444444:t=fill,"
              "drawbox=x=20:y=381:w=12:h=12:c=0xdd3344:t=fill,drawbox=x=380:y=376:w=150:h=22:c=0xbb9900:t=fill,"
              "drawbox=x=10:y=408:w=330:h=18:c=0x666666:t=fill,"
-             + ("drawbox=x=10:y=408:w='120+t*8':h=18:c=0x557711:t=fill,"
-                "drawbox=x=40:y=381:w=30:h=12:c=white:t=fill:enable='lt(mod(t\\,3)\\,1.5)',"
+             + ("drawbox=x=40:y=381:w=30:h=12:c=white:t=fill:enable='lt(mod(t\\,3)\\,1.5)'[b0];"
+                # 자라는 목표 막대: 초록 막대를 조금씩 밀어 넣고 오른쪽 끝은 회색 틀 밖을 다시 덮음
+                "[b0][2:v]overlay=x='t*8-200':y=408:eof_action=pass[b1];[b1]drawbox=x=0:y=408:w=10:h=18:c=0x222222:t=fill,"
+                "drawbox=x=340:y=408:w=200:h=18:c=0x222222:t=fill,"
                 if live else "drawbox=x=10:y=408:w=200:h=18:c=0x557711:t=fill,") +
              "drawbox=x=10:y=440:w=420:h=8:c=0xbbbbbb:t=fill,drawbox=x=10:y=456:w=160:h=8:c=0xbbbbbb:t=fill[v]")
     rc, _, err = fftools.run([fftools.FFMPEG, "-v", "error", "-y", "-nostdin",
                               "-f", "lavfi", "-i", "testsrc2=s=540x290:r=30:d=20",
                               "-f", "lavfi", "-i", "color=c=black:s=540x650:r=30:d=20",
+                              "-f", "lavfi", "-i", "color=c=0x557711:s=330x18:r=30:d=20",
                               "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast",
                               "-crf", "28", "-g", "60", "-pix_fmt", "yuv420p", path], timeout=180)
     if rc != 0:
