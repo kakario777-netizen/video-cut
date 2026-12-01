@@ -194,6 +194,11 @@ def analyze(path, info, settings, progress=None, job=None, use_cache=True):
                 pass
             return res
         last_err = res
+        try:
+            import errlog
+            errlog.write("분석 — 읽기 방식 실패, 다음 방식으로", res.splitlines()[0][:200], path=path, detail=res)
+        except Exception:
+            pass
     raise RuntimeError("영상을 읽지 못했습니다.\n" + (last_err or "")[-600:])
 
 

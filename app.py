@@ -20,6 +20,7 @@ import repair
 import layout
 import updater
 import history
+import errlog
 from version import VERSION
 
 APP_NAME = "비디오 컷"
@@ -256,6 +257,11 @@ class App:
         self.upd_btn = btn(top, "업데이트 확인", lambda: UpdateDialog(self), "TButton")
         self.upd_btn.pack(side="right")
         btn(top, "변환 기록", self.open_log, "TButton").pack(side="right", padx=6)
+        self.err_btn = btn(top, "오류 기록", self.open_errlog, "TButton")
+        self.err_btn.pack(side="right")
+        self.err_new = 0
+        errlog.VERSION = VERSION
+        errlog._listeners.append(lambda where, msg: self.post("errlog"))
 
         # 가운데: 프리뷰 + 오른쪽 패널
         body = ttk.Frame(r, style="TFrame")
@@ -578,7 +584,8 @@ class App:
         def work():
             try:
                 plan = layout.get(path, info, a)
-            except Exception:
+            except Exception as e:
+                errlog.write("자동 크롭", f"{type(e).__name__}: {e}", path=path, exc=e)
                 plan = None
             self.post("crop", path, plan)
         threading.Thread(target=work, daemon=True).start()
@@ -767,6 +774,8 @@ class App:
                     self.post("fix", src, f"완료 → {os.path.basename(out)}  ·  {msg}", "done")
                     done.append(out)
                 except Exception as e:
+                    if not job.cancelled:
+                        errlog.write("깨진 영상 복구", str(e) or type(e).__name__, path=src, exc=e)
                     if job.cancelled:
                         self.post("fix", src, "중지됨", "")
                         break
@@ -802,7 +811,8 @@ class App:
             try:
                 self._handle(m)
             except Exception as e:
-                self.status(f"오류: {e}")
+                errlog.write("화면 처리", f"{type(e).__name__}: {e}", path=self.path, exc=e)
+                self.status(f"오류: {e} (오류 기록에 남김)")
         self.root.after(80, self._poll)
 
     def _handle(self, m):
@@ -851,6 +861,9 @@ class App:
             w = getattr(self, "log_win", None)
             if w is not None and w.winfo_exists() and w.state() != "withdrawn":
                 w.reload()
+        elif kind == "errlog":
+            self.err_new += 1
+            self.err_btn.config(text=f"오류 기록 ({self.err_new})", style="Accent.TButton")
         elif kind == "batch_done":
             self._batch_done(m[1], m[2])
         elif kind == "fix":
@@ -1191,6 +1204,8 @@ class App:
                     pass
             self.post("analyzed", path, info, a, segs, restored)
         except Exception as e:
+            if not job.cancelled:
+                errlog.write("분석", str(e) or type(e).__name__, path=path, exc=e)
             self.post("afail", path, "취소됨" if job.cancelled else str(e))
 
     def switch_to(self, path, use_cache=True, keep_saved=True):
@@ -1247,6 +1262,7 @@ class App:
         try:
             self.post("probed", path, fftools.probe(path))
         except Exception as e:
+            errlog.write("영상 정보 읽기", str(e) or type(e).__name__, path=path, exc=e)
             self.post("afail", path, str(e))
 
     def _on_probed(self, path, info):
@@ -1501,6 +1517,7 @@ class App:
             if self.player.playing is False and self.play_btn.cget("text") != "▶ 재생":
                 self.play_btn.config(text="▶ 재생")
         except Exception as e:
+            errlog.write("프리뷰", f"{type(e).__name__}: {e}", path=self.path, exc=e)
             self.status(f"프리뷰 오류: {e}")
         self.root.after(15, self._display_loop)
 
@@ -2356,6 +2373,8 @@ class App:
                 self.post("item", path, {"state": "done", "pct": 1.0, "out": out})
                 results.append((path, out, True, msg.splitlines()[0] + size_note(path, out)))
             except Exception as e:
+                if not job.cancelled:
+                    errlog.write("내보내기", str(e) or type(e).__name__, path=path, exc=e)
                 if job.cancelled:
                     pct = exporter.encode_progress(path, out)
                     self.post("item", path, {"state": "paused", "pct": pct, "out": out})
@@ -2403,6 +2422,15 @@ class App:
                 subprocess.Popen(["xdg-open", os.path.dirname(path)])
         except Exception:
             pass
+
+    def open_errlog(self):
+        self.err_new = 0
+        self.err_btn.config(text="오류 기록", style="TButton")
+        w = getattr(self, "err_win", None)
+        if w is not None and w.winfo_exists():
+            w.show()
+            return
+        self.err_win = ErrLogDialog(self)
 
     def open_log(self):
         w = getattr(self, "log_win", None)
@@ -2606,6 +2634,77 @@ class SettingsDialog(tk.Toplevel):
             self.app._apply_qpos()
         if self.app.analysis and messagebox.askyesno(APP_NAME, "바꾼 기준으로 지금 영상에서 다시 찾을까요?"):
             self.app.redetect()
+
+
+class ErrLogDialog(tk.Toplevel):
+    """오류 기록 보기·복사 — 복사해서 채팅에 붙여 넣으면 원인을 바로 찾을 수 있음"""
+
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.title("오류 기록")
+        self.configure(bg=PANEL)
+        self.geometry("900x620")
+        self.minsize(600, 360)
+        top = ttk.Frame(self, style="Panel.TFrame", padding=(14, 10))
+        top.pack(fill="x")
+        self.cnt_lbl = ttk.Label(top, text="", style="Head.TLabel")
+        self.cnt_lbl.pack(side="left")
+        ttk.Button(top, text="닫기", command=self._close).pack(side="right")
+        ttk.Button(top, text="기록 비우기", command=self._clear).pack(side="right", padx=6)
+        ttk.Button(top, text="폴더 열기", command=self._open_dir).pack(side="right")
+        ttk.Button(top, text="전체 복사", command=lambda: self._copy(None)).pack(side="right", padx=6)
+        ttk.Button(top, text="최근 5건 복사", command=lambda: self._copy(5), style="Accent.TButton").pack(side="right")
+        ttk.Label(self, text="  복사한 뒤 채팅에 그대로 붙여 넣어 주세요. (영상 화면은 들어 있지 않고 파일 이름과 오류 내용만 있습니다)",
+                  style="Panel.TLabel", foreground=SUB).pack(fill="x", padx=12)
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True, padx=10, pady=10)
+        self.txt = tk.Text(body, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", wrap="word",
+                           font=("Consolas", 10))
+        sb = ttk.Scrollbar(body, orient="vertical", command=self.txt.yview)
+        self.txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.txt.pack(side="left", fill="both", expand=True)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.bind("<Escape>", self._close)
+        self.reload()
+
+    def reload(self):
+        es = errlog.entries()
+        self.cnt_lbl.config(text=f"오류 {len(es)}건" if es else "남은 오류가 없습니다.")
+        self.txt.config(state="normal")
+        self.txt.delete("1.0", "end")
+        self.txt.insert("end", "\n".join(es) if es else "아직 기록된 오류가 없습니다.")
+        self.txt.config(state="disabled")
+        self.txt.see("end")
+
+    def show(self):
+        self.deiconify()
+        self.lift()
+        self.reload()
+
+    def _copy(self, n):
+        es = errlog.entries()
+        if not es:
+            return
+        text = "\n".join(es if n is None else es[-n:])
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.cnt_lbl.config(text=f"{len(es) if n is None else min(n, len(es))}건을 복사했습니다")
+
+    def _clear(self):
+        if messagebox.askyesno(APP_NAME, "오류 기록을 모두 지울까요?", parent=self):
+            errlog.clear()
+            self.reload()
+
+    def _open_dir(self):
+        try:
+            os.startfile(os.path.dirname(errlog.log_file()))
+        except Exception:
+            pass
+
+    def _close(self, _e=None):
+        self.withdraw()
 
 
 class LogDialog(tk.Toplevel):
@@ -2812,6 +2911,7 @@ class UpdateDialog(tk.Toplevel):
         try:
             info = updater.latest_release()
         except Exception as e:
+            errlog.write("업데이트 확인", f"{type(e).__name__}: {e}")
             if getattr(e, "code", None) == 404:
                 self.q.append(("err", "업데이트 정보를 찾을 수 없습니다. (저장소가 비공개이거나 아직 배포된 버전이 없음)"))
             else:
@@ -2831,6 +2931,7 @@ class UpdateDialog(tk.Toplevel):
             p = updater.download(info["url"], lambda g, t: self.q.append(("prog", g, t or info["size"])))
             self.q.append(("apply", p))
         except Exception as e:
+            errlog.write("업데이트 받기", f"{type(e).__name__}: {e}", exc=e)
             self.q.append(("err", f"업데이트 중 문제가 생겼습니다.\n{e}"))
 
     def _poll(self):
@@ -3100,6 +3201,24 @@ def _ui_test(app, root):
     bulk_ok = n_before >= 2 and len(app.items) == 0 and not app.qtree.get_children()
     print("layout:", simple_ok, left_ok, top_ok, "pan:", pan_ok, "bulk:", n_before, bulk_ok, flush=True)
     log_ok = log_ok and simple_ok and left_ok and top_ok and pan_ok and bulk_ok
+    # 오류 기록: 남기기 → 버튼에 표시 → 창에서 복사
+    try:
+        raise ValueError("점검용 오류")
+    except ValueError as ex:
+        errlog.write("점검", "점검용 오류입니다", path="test.mp4", exc=ex)
+    pump(0.4)
+    badge = "(" in app.err_btn.cget("text")
+    app.open_errlog()
+    pump(0.3)
+    app.err_win._copy(5)
+    try:
+        clip = root.clipboard_get()
+    except Exception:
+        clip = ""
+    err_ok = badge and "점검용 오류" in clip and "ValueError" in clip and "test.mp4" in clip
+    app.err_win._close()
+    print("errlog:", badge, err_ok, flush=True)
+    log_ok = log_ok and err_ok
     # 복구 화면 전환
     app.show_page("fix")
     pump(0.3)
@@ -3117,7 +3236,14 @@ def main():
         tmp = tempfile.mkdtemp(prefix="videocut_cfg_")
         os.environ["APPDATA"] = tmp
         os.environ["LOCALAPPDATA"] = tmp
+    errlog.VERSION = VERSION
+    errlog.install_hooks()
     root = TkinterDnD.Tk() if TkinterDnD else tk.Tk()
+
+    def _tk_err(exc, val, tb):
+        val.__traceback__ = tb
+        errlog.write("화면 처리", f"{exc.__name__}: {val}", exc=val)
+    root.report_callback_exception = _tk_err
     app = App(root)
     if "--updated" in sys.argv:
         threading.Thread(target=updater.cleanup_later, daemon=True).start()
