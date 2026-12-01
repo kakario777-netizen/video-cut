@@ -165,6 +165,9 @@ class Analysis:
                         z["thumbs"], float(z["tiv"]), lay)
 
 
+STALL_SEC = 45     # 이 시간 동안 장면이 하나도 안 나오면 멈춘 것으로 봄
+
+
 def analyze(path, info, settings, progress=None, job=None, use_cache=True):
     """영상 전체를 훑어 Analysis 반환. progress(비율 0~1, 메시지)"""
     fps = int(settings.get("analysis_fps", 5))
@@ -179,6 +182,8 @@ def analyze(path, info, settings, progress=None, job=None, use_cache=True):
     modes = (["cuda_scale", "cuda", "d3d11"] if settings.get("use_gpu", True) else []) + ["cpu"]
     last_err = ""
     for mode in modes:
+        if last_err and progress:
+            progress(0.0, f"{_mode_name(mode)} 방식으로 다시 읽는 중 (앞 방식 실패: {last_err.splitlines()[0][:60]})")
         res = _run_decode(path, info, fps, mode, progress, job)
         if job and job.cancelled:
             raise RuntimeError("취소됨")
@@ -195,7 +200,9 @@ def analyze(path, info, settings, progress=None, job=None, use_cache=True):
 def _run_decode(path, info, fps, mode, progress, job):
     """성공 시 Analysis, 실패 시 오류 문자열"""
     tiv = thumb_interval(info["duration"])
-    thumb_file = os.path.join(cache_dir(), f"_thumbs_{os.getpid()}.raw")
+    # 분석이 동시에 둘(화면에 띄운 영상 + 뒤에서 미리 분석) 돌 수 있으니 파일 이름을 따로
+    import uuid
+    thumb_file = os.path.join(cache_dir(), f"_thumbs_{os.getpid()}_{uuid.uuid4().hex[:8]}.raw")
     cmd = _decode_cmd(path, fps, mode, tiv, thumb_file)
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                          creationflags=fftools.NOWIN, bufsize=W * H * 8)
@@ -205,6 +212,22 @@ def _run_decode(path, info, fps, mode, progress, job):
     err = []
     th = threading.Thread(target=lambda: err.append(p.stderr.read().decode("utf-8", "replace")), daemon=True)
     th.start()
+    # 멈춤 감시: 한동안 장면이 하나도 안 나오면 이 방식은 포기하고 다음 방식으로
+    import time as _time
+    last = [_time.time()]
+    stalled = [False]
+
+    def _watch():
+        while p.poll() is None:
+            if _time.time() - last[0] > STALL_SEC:
+                stalled[0] = True
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+                return
+            _time.sleep(1.0)
+    threading.Thread(target=_watch, daemon=True).start()
 
     fsz = W * H
     batch = 50
@@ -222,6 +245,8 @@ def _run_decode(path, info, fps, mode, progress, job):
                 break
             got += k
         cnt = got // fsz
+        if got:
+            last[0] = _time.time()
         if cnt:
             frames = np.frombuffer(bytes(buf[:cnt * fsz]), dtype=np.uint8).reshape(cnt, H, W)
             for lst, arr in zip(parts, _features(frames, prev)):
@@ -237,9 +262,11 @@ def _run_decode(path, info, fps, mode, progress, job):
     th.join(timeout=3)
     if job and job.cancelled:
         return "취소됨"
-    # 끝까지 거의 다 읽었으면 성공으로 봄 (마지막 프레임 몇 장 차이는 무시)
-    if p.returncode != 0 and n < total * 0.98:
-        return f"[{mode}] " + (err[0] if err else f"종료 코드 {p.returncode}")
+    # 끝까지 거의 다 읽었으면 성공으로 봄. 뒷부분이 깨진 파일은 90% 이상 읽었으면 그만큼으로 씀
+    # (처음부터 다른 방식으로 다시 돌면 시간이 두세 배 걸림)
+    if p.returncode != 0 and n < total * (0.9 if n > fps * 60 else 0.98):
+        why = "장면이 더 나오지 않아 멈춤" if stalled[0] else (err[0] if err else f"종료 코드 {p.returncode}")
+        return f"[{mode}] " + why
     if n == 0:
         return f"[{mode}] 프레임을 하나도 읽지 못함"
     cat = [np.concatenate(x) for x in parts]

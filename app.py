@@ -849,7 +849,7 @@ class App:
                     self._save_queue()          # 진행 상황 바로 저장
         elif kind == "log_new":
             w = getattr(self, "log_win", None)
-            if w is not None and w.winfo_exists():
+            if w is not None and w.winfo_exists() and w.state() != "withdrawn":
                 w.reload()
         elif kind == "batch_done":
             self._batch_done(m[1], m[2])
@@ -2407,8 +2407,7 @@ class App:
     def open_log(self):
         w = getattr(self, "log_win", None)
         if w is not None and w.winfo_exists():
-            w.lift()
-            w.reload()
+            w.show()
             return
         self.log_win = LogDialog(self)
 
@@ -2640,7 +2639,7 @@ class LogDialog(tk.Toplevel):
         self.cv.bind("<Button-4>", lambda e: self.cv.yview_scroll(-3, "units"))
         self.cv.bind("<Button-5>", lambda e: self.cv.yview_scroll(3, "units"))
         self.cv.bind("<Double-Button-1>", self._dbl)
-        self.cv.bind("<Configure>", lambda e: self._draw() if abs(e.width - getattr(self, "_w", 0)) > 20 else None)
+        self.cv.bind("<Configure>", lambda e: self._draw() if abs(e.width - getattr(self, "_cw", 0)) > 20 else None)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.bind("<Escape>", self._close)
         self.imgs = {}
@@ -2648,18 +2647,27 @@ class LogDialog(tk.Toplevel):
         self.reload()
 
     def _close(self, _e=None):
+        """닫기 = 창을 숨김 (윈도우에서 창을 부수면 테두리만 남는 경우가 있어 숨겼다가 다시 씀)"""
         try:
             if self.state() == "normal":
                 self.app.s["log_geometry"] = self.geometry()
         except Exception:
             pass
         try:
-            self.cv.unbind("<Configure>")
+            self.grab_release()
         except Exception:
             pass
-        self.app.log_win = None
-        self.imgs = {}
-        self.destroy()
+        self.withdraw()
+        try:
+            self.app.root.focus_force()
+        except Exception:
+            pass
+
+    def show(self):
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self.reload()
 
     def _open_dir(self):
         try:
@@ -2703,7 +2711,7 @@ class LogDialog(tk.Toplevel):
         cv.delete("all")
         self.rows = []
         W = max(700, cv.winfo_width())
-        self._w = W
+        self._cw = W          # (_w 는 tkinter 내부 창 이름이라 쓰면 안 됨 — 닫아도 테두리만 남던 원인)
         y = 6
         by_day = {}
         for e in self.items:
@@ -3034,7 +3042,12 @@ def _ui_test(app, root):
         and hist[-1].get("out_size", 0) > 0
     print("history:", len(hist), [(h.get("src_dur"), h.get("out_dur"), h.get("th_src"), h.get("out_fmt")) for h in hist[-2:]], flush=True)
     app.log_win._close()
-    log_ok = log_ok and app.log_win is None
+    pump(0.3)
+    log_ok = log_ok and app.log_win.state() == "withdrawn"
+    app.open_log()
+    pump(0.3)
+    log_ok = log_ok and app.log_win.state() == "normal"
+    app.log_win._close()
     # 목록 보기·위치, 오른쪽 끌기로 타임라인 이동, 여러 개 한꺼번에 빼기
     app.set_qview("simple")
     simple_ok = tuple(app.qtree["displaycolumns"]) == ("chk", "name", "state")
