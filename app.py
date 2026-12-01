@@ -258,9 +258,11 @@ class App:
         btn(top, "변환 기록", self.open_log, "TButton").pack(side="right", padx=6)
 
         # 가운데: 프리뷰 + 오른쪽 패널
-        mid = ttk.PanedWindow(r, orient="horizontal")
-        mid.grid(row=1, column=0, sticky="nsew", pady=(1, 0))
-        self.page_mid = mid
+        body = ttk.Frame(r, style="TFrame")
+        body.grid(row=1, column=0, sticky="nsew", pady=(1, 0))
+        self.page_body = body
+        mid = ttk.PanedWindow(body, orient="horizontal")
+        self.page_mid = body
         self.page = "edit"
         left = ttk.Frame(mid, style="TFrame")
         right = ttk.Frame(mid, style="Panel.TFrame", width=410)
@@ -323,23 +325,26 @@ class App:
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._opt_changed(restart=True))
 
-        # 오른쪽 패널: 영상 목록 / 잘라낼 구간 / 내보내기
-        rpw = ttk.PanedWindow(right, orient="vertical")
-        rpw.pack(fill="both", expand=True)
-        qp = ttk.Frame(rpw, style="Panel.TFrame", padding=(12, 10, 12, 6))
-        rp = ttk.Frame(rpw, style="Panel.TFrame", padding=(12, 8, 12, 10))
-        rpw.add(qp, weight=2)
-        rpw.add(rp, weight=3)
+        # 영상 목록 (위 또는 왼쪽 — 설정에서 바꿈) / 오른쪽 패널: 잘라낼 구간 + 내보내기
+        qp = ttk.Frame(body, style="Panel.TFrame", padding=(12, 8, 12, 6))
+        self.qpanel = qp
+        rp = ttk.Frame(right, style="Panel.TFrame", padding=(12, 8, 12, 10))
+        rp.pack(fill="both", expand=True)
         qh = ttk.Frame(qp, style="Panel.TFrame")
         qh.pack(fill="x")
         ttk.Label(qh, text="영상 목록", style="Head.TLabel").pack(side="left")
         self.q_lbl = ttk.Label(qh, text="", style="Sub.TLabel")
         self.q_lbl.pack(side="left", padx=8)
+        self.qview_btns = {}
+        for key, txt in (("detail", "자세히"), ("simple", "간단히")):
+            b = btn(qh, txt, lambda k=key: self.set_qview(k), "Tab.TButton")
+            b.pack(side="right", padx=(2, 0))
+            self.qview_btns[key] = b
         qf = ttk.Frame(qp, style="Panel.TFrame")
         qf.pack(fill="both", expand=True, pady=(6, 0))
         qcols = ("chk", "name", "len", "fmt", "state")
-        self.qtree = ttk.Treeview(qf, columns=qcols, show="headings", selectmode="browse", height=4)
-        for c, t, w in zip(qcols, ("출력", "파일", "길이", "형식", "상태"), (40, 130, 58, 150, 84)):
+        self.qtree = ttk.Treeview(qf, columns=qcols, show="headings", selectmode="extended", height=4)
+        for c, t, w in zip(qcols, ("출력", "파일", "길이", "형식", "상태"), (44, 260, 64, 170, 90)):
             self.qtree.heading(c, text=t)
             self.qtree.column(c, width=w, anchor="w" if c == "name" else "center", stretch=c == "name")
         qsb = ttk.Scrollbar(qf, orient="vertical", command=self.qtree.yview)
@@ -352,19 +357,23 @@ class App:
         self.qtree.tag_configure("cur", font=FONT_B)
         self.qtree.bind("<ButtonRelease-1>", self._qtree_click)
         self.qtree.bind("<<TreeviewSelect>>", self._qtree_sel)
+        self.qtree.bind("<Delete>", lambda e: (self.remove_item(), "break")[1])
+        self.qtree.bind("<Control-a>", lambda e: (self.qtree.selection_set(self.qtree.get_children()), "break")[1])
         qb = ttk.Frame(qp, style="Panel.TFrame")
         qb.pack(fill="x", pady=(6, 0))
         btn(qb, "영상 추가", self.open_file).pack(side="left")
-        btn(qb, "빼기", self.remove_item).pack(side="left", padx=4)
-        btn(qb, "완료 지우기", self.clear_done).pack(side="left")
-        qhint = ttk.Label(qp, text="출력 칸을 클릭하면 체크/해제", style="Sub.TLabel")
+        btn(qb, "선택 빼기", self.remove_item).pack(side="left", padx=4)
+        btn(qb, "완료 빼기", self.clear_done).pack(side="left")
+        btn(qb, "모두 빼기", self.clear_all).pack(side="left", padx=4)
+        qhint = ttk.Label(qp, text="출력 칸 클릭 = 체크/해제 · Ctrl·Shift+클릭으로 여러 개 선택 후 Delete = 빼기",
+                          style="Sub.TLabel")
         # 버튼·안내가 먼저 자리를 잡고 목록은 남는 공간만 (화면 배율이 커도 안 잘리게)
         qf.pack_forget()
         qb.pack_forget()
         qhint.pack(side="bottom", anchor="w", pady=(3, 0))
         qb.pack(side="bottom", fill="x", pady=(6, 0))
         qf.pack(fill="both", expand=True, pady=(6, 0))
-        self.page_rpw = rpw
+        self.page_rpw = None
         ttk.Label(rp, text="잘라낼 구간", style="Head.TLabel").pack(anchor="w")
         self.sum_lbl = ttk.Label(rp, text="영상을 열면 자동으로 찾습니다.", style="Sub.TLabel", justify="left")
         self.sum_lbl.pack(anchor="w", pady=(2, 6))
@@ -460,7 +469,9 @@ class App:
         self.tl.bind("<ButtonRelease-1>", self._tl_release)
         self.tl.bind("<Motion>", self._tl_hover)
         self.tl.bind("<Double-Button-1>", lambda e: self._set_view(0, self._dur()))
-        self.tl.bind("<Button-3>", self._tl_menu)
+        self.tl.bind("<ButtonPress-3>", self._r_press)
+        self.tl.bind("<B3-Motion>", self._r_motion)
+        self.tl.bind("<ButtonRelease-3>", self._r_release)
         self.tl.bind("<MouseWheel>", self._tl_wheel)
         self.tl.bind("<Shift-MouseWheel>", lambda e: self._pan(-1 if e.delta > 0 else 1))
         self.tl.bind("<Button-4>", lambda e: self._zoom_at(e.x, 0.8))
@@ -478,6 +489,8 @@ class App:
         self.prog = ttk.Progressbar(bot, maximum=1000)
         self.prog.pack(side="right", fill="x", expand=True, padx=8)
 
+        self._apply_qpos()
+        self.set_qview(self.s.get("queue_view", "detail"), save=False)
         self._build_fix_page(r)
 
         if TkinterDnD and DND_FILES:
@@ -488,6 +501,67 @@ class App:
                 pass
         r.bind_all("<Key>", self._on_key)
         r.bind_all("<Control-o>", lambda e: self.open_file())
+
+    def _apply_qpos(self, pos=None):
+        """영상 목록을 위(가로로 넓게) 또는 왼쪽(세로로 길게)에"""
+        pos = pos or self.s.get("queue_pos", "top")
+        old = getattr(self, "outer", None)
+        if old is not None:
+            for w in (self.qpanel, self.page_midpw):
+                try:
+                    old.forget(w)
+                except Exception:
+                    pass
+            old.destroy()
+        o = ttk.PanedWindow(self.page_body, orient="vertical" if pos == "top" else "horizontal")
+        o.pack(fill="both", expand=True)
+        o.add(self.qpanel, weight=1)
+        o.add(self.page_midpw, weight=5)
+        self.qpanel.lift()
+        self.page_midpw.lift()
+        self.outer = o
+        if old is not None:
+            self.root.after(80, self._fit_panels)
+
+    def set_qview(self, mode, save=True):
+        """목록 보기: 자세히(길이·형식까지) / 간단히(이름·상태만, 더 많이 보임)"""
+        mode = "simple" if mode == "simple" else "detail"
+        self.qtree.configure(displaycolumns=("chk", "name", "state") if mode == "simple" else "#all")
+        st = ttk.Style()
+        try:
+            rh = int(st.lookup("Treeview", "rowheight") or 24)
+        except Exception:
+            rh = 24
+        st.configure("Simple.Treeview", rowheight=max(18, rh - 6))
+        self.qtree.configure(style="Simple.Treeview" if mode == "simple" else "Treeview")
+        for k, b in self.qview_btns.items():
+            b.config(style="TabOn.TButton" if k == mode else "Tab.TButton")
+        if save:
+            self.s["queue_view"] = mode
+            self._save_settings_only()
+
+    def _r_press(self, e):
+        self._rdrag = {"x": e.x, "view": self.view, "moved": False}
+
+    def _r_motion(self, e):
+        d = getattr(self, "_rdrag", None)
+        if not d or not self.info:
+            return
+        dx = e.x - d["x"]
+        if abs(dx) > 4:
+            d["moved"] = True
+        if d["moved"]:
+            v0, v1 = d["view"]
+            dt = -dx / max(1, self._w()) * (v1 - v0)
+            self._set_view(v0 + dt, v1 + dt)
+            self.tl.config(cursor="fleur")
+
+    def _r_release(self, e):
+        d = getattr(self, "_rdrag", None)
+        self._rdrag = None
+        self.tl.config(cursor="")
+        if d and not d["moved"]:
+            self._tl_menu(e)
 
     def _crop_opt(self):
         self.s["auto_crop"] = self.crop_var.get()
@@ -523,9 +597,20 @@ class App:
             want = int(min(tw * 0.42, max(430 * sc, tw * 0.28)))
             if tw > 200:
                 self.page_midpw.sashpos(0, tw - want)
-            th = self.page_rpw.winfo_height()
-            if th > 200:
-                self.page_rpw.sashpos(0, int(min(th * 0.36, max(200 * sc, th * 0.26))))
+            o = self.outer
+            if self.s.get("queue_pos", "top") == "top":
+                oh = o.winfo_height()
+                if oh > 300:
+                    o.sashpos(0, int(min(oh * 0.32, max(170 * sc, oh * 0.2))))
+            else:
+                ow = o.winfo_width()
+                if ow > 600:
+                    o.sashpos(0, int(min(ow * 0.3, max(320 * sc, ow * 0.2))))
+                    self.root.update_idletasks()
+                    tw = self.page_midpw.winfo_width()
+                    want = int(min(tw * 0.42, max(430 * sc, tw * 0.3)))
+                    if tw > 200:
+                        self.page_midpw.sashpos(0, tw - want)
         except Exception:
             pass
 
@@ -745,6 +830,9 @@ class App:
                 it["state"] = "error" if msg != "취소됨" else "wait"
                 it["msg"] = msg
                 self._qrow(it)
+                if msg == "취소됨" and path != self.path:
+                    self.root.after(300, lambda p=path: self._item(p) and self._item(p)["state"] == "wait"
+                                    and self.queue_analysis(p))   # 다른 영상으로 넘어가며 멈춘 분석은 뒤에서 다시
             if path == self.path:
                 self.prog.config(value=0)
                 self.status(msg.splitlines()[0])
@@ -949,40 +1037,54 @@ class App:
 
     def _qtree_sel(self, _e=None):
         sel = self.qtree.selection()
-        if sel and sel[0] != self.path:
+        if len(sel) == 1 and sel[0] != self.path:
             self.switch_to(sel[0])
 
-    def remove_item(self):
-        sel = self.qtree.selection()
-        if not sel:
+    def remove_item(self, paths=None):
+        """선택한 영상(여러 개 가능)을 목록에서 뺌 — 파일은 지우지 않음"""
+        paths = list(paths if paths is not None else self.qtree.selection())
+        idx = None
+        cur_gone = False
+        n = 0
+        for path in paths:
+            it = self._item(path)
+            if not it or it["state"] == "exporting":
+                continue
+            if idx is None:
+                idx = self.items.index(it)
+            self.items.remove(it)
+            n += 1
+            with self.aw_lock:
+                if path in self.aw_queue:
+                    self.aw_queue.remove(path)
+            if self.aw_current == path and self.aw_job:
+                self.aw_job.cancel()
+            if self.qtree.exists(path):
+                self.qtree.delete(path)
+            if path == self.path:
+                cur_gone = True
+        if not n:
             return
-        path = sel[0]
-        it = self._item(path)
-        if not it or it["state"] == "exporting":
-            return
-        idx = self.items.index(it)
-        self.items.remove(it)
-        with self.aw_lock:
-            if path in self.aw_queue:
-                self.aw_queue.remove(path)
-        if self.aw_current == path and self.aw_job:
-            self.aw_job.cancel()
-        self.qtree.delete(path)
         self._save_queue()
-        if path == self.path:
+        self.status(f"목록에서 {n}개를 뺐습니다. (파일은 그대로 있습니다)")
+        if cur_gone:
             if self.items:
-                self.switch_to(self.items[min(idx, len(self.items) - 1)]["path"])
+                self.switch_to(self.items[min(idx or 0, len(self.items) - 1)]["path"])
             else:
                 self._clear_editor()
         for x in self.items:
             self._qrow(x)
 
+    def clear_all(self):
+        paths = [x["path"] for x in self.items if x["state"] != "exporting"]
+        if not paths:
+            return
+        if not messagebox.askyesno(APP_NAME, f"목록의 영상 {len(paths)}개를 모두 뺄까요?\n(파일은 지우지 않습니다)"):
+            return
+        self.remove_item(paths)
+
     def clear_done(self):
-        for it in [x for x in self.items if x["state"] == "done"]:
-            if it["path"] == self.path:
-                continue
-            self.items.remove(it)
-            self.qtree.delete(it["path"])
+        self.remove_item([x["path"] for x in self.items if x["state"] == "done"])
         self._save_queue()
         for x in self.items:
             self._qrow(x)
@@ -2375,9 +2477,11 @@ def save_diagnostic(path, info, a, crop):
         stem = os.path.splitext(os.path.basename(path))[0][:40]
         out = os.path.join(desk, f"비디오컷_진단_{stem}.npz")
         keep = {k: v for k, v in (info or {}).items() if k != "path"}
-        meta = json.dumps({"version": VERSION, "info": keep, "crop": crop,
+        segs = getattr(save_diagnostic, "segs", None)
+        meta = json.dumps({"version": VERSION, "info": keep, "crop": crop, "segs": segs,
                            "lay_win": analyzer.LAY_WIN, "grid": [analyzer.W, analyzer.H]}, ensure_ascii=False)
-        np.savez_compressed(out, meta=np.array(meta), fps=a.fps, chg=a.chg, luma=a.luma,
+        np.savez_compressed(out, meta=np.array(meta), fps=a.fps, chg=a.chg, luma=a.luma, sharp=a.sharp,
+                            bright=a.bright,
                             **{"lay_" + k: v for k, v in a.lay.items()})
         return out
     except Exception:
@@ -2437,13 +2541,23 @@ class SettingsDialog(tk.Toplevel):
         ttk.Combobox(f, textvariable=self.enc, values=[n for _, n in self.enc_names], state="readonly",
                      width=18).grid(row=r, column=1, padx=8)
         r += 1
-        ttk.Label(f, text="자동 크롭 문제 알리기", style="Head.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
+        ttk.Label(f, text="화면 배치", style="Head.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
+                                                            pady=(14, 0))
+        r += 1
+        self.qpos = tk.StringVar(value=app.s.get("queue_pos", "top"))
+        pf = ttk.Frame(f, style="Panel.TFrame")
+        pf.grid(row=r, column=0, columnspan=2, sticky="w")
+        ttk.Label(pf, text="영상 목록 위치", style="Panel.TLabel").pack(side="left")
+        ttk.Radiobutton(pf, text="위로 보내기", value="top", variable=self.qpos).pack(side="left", padx=(10, 4))
+        ttk.Radiobutton(pf, text="왼쪽으로 보내기", value="left", variable=self.qpos).pack(side="left")
+        r += 1
+        ttk.Label(f, text="자동 크롭·편집점 문제 알리기", style="Head.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
                                                                     pady=(14, 0))
         r += 1
         df = ttk.Frame(f, style="Panel.TFrame")
         df.grid(row=r, column=0, columnspan=2, sticky="w")
         ttk.Button(df, text="진단 파일 저장", command=self.save_diag).pack(side="left")
-        ttk.Label(df, text="  지금 영상의 화면 구성 숫자 통계만 저장 (그림 없음)", style="Sub.TLabel").pack(side="left")
+        ttk.Label(df, text="  지금 영상의 숫자 통계만 저장 (그림 없음)", style="Sub.TLabel").pack(side="left")
         r += 1
         bf = ttk.Frame(f, style="Panel.TFrame")
         bf.grid(row=r, column=0, columnspan=2, sticky="e", pady=(14, 0))
@@ -2454,8 +2568,9 @@ class SettingsDialog(tk.Toplevel):
     def save_diag(self):
         app = self.app
         if not app.path or app.analysis is None:
-            messagebox.showinfo(APP_NAME, "먼저 크롭이 이상한 영상을 열어 분석이 끝난 뒤 눌러주세요.", parent=self)
+            messagebox.showinfo(APP_NAME, "먼저 문제가 있는 영상을 열어 분석이 끝난 뒤 눌러주세요.", parent=self)
             return
+        save_diagnostic.segs = app.segs
         out = save_diagnostic(app.path, app.info, app.analysis, app.crop)
         if out:
             messagebox.showinfo(APP_NAME, f"진단 파일을 저장했습니다.\n\n{out}\n\n이 파일을 채팅에 첨부해 주세요. "
@@ -2484,8 +2599,12 @@ class SettingsDialog(tk.Toplevel):
         s["blur_on"] = self.blur_on.get()
         s["use_gpu"] = self.gpu.get()
         s["encoder"] = next((k for k, n in self.enc_names if n == self.enc.get()), "auto")
+        pos_changed = self.qpos.get() != s.get("queue_pos", "top")
+        s["queue_pos"] = self.qpos.get()
         save_settings(s)
         self.destroy()
+        if pos_changed:
+            self.app._apply_qpos()
         if self.app.analysis and messagebox.askyesno(APP_NAME, "바꾼 기준으로 지금 영상에서 다시 찾을까요?"):
             self.app.redetect()
 
@@ -2523,15 +2642,23 @@ class LogDialog(tk.Toplevel):
         self.cv.bind("<Double-Button-1>", self._dbl)
         self.cv.bind("<Configure>", lambda e: self._draw() if abs(e.width - getattr(self, "_w", 0)) > 20 else None)
         self.protocol("WM_DELETE_WINDOW", self._close)
+        self.bind("<Escape>", self._close)
         self.imgs = {}
         self.rows = []
         self.reload()
 
-    def _close(self):
+    def _close(self, _e=None):
         try:
-            self.app.s["log_geometry"] = self.geometry()
+            if self.state() == "normal":
+                self.app.s["log_geometry"] = self.geometry()
         except Exception:
             pass
+        try:
+            self.cv.unbind("<Configure>")
+        except Exception:
+            pass
+        self.app.log_win = None
+        self.imgs = {}
         self.destroy()
 
     def _open_dir(self):
@@ -2907,6 +3034,59 @@ def _ui_test(app, root):
         and hist[-1].get("out_size", 0) > 0
     print("history:", len(hist), [(h.get("src_dur"), h.get("out_dur"), h.get("th_src"), h.get("out_fmt")) for h in hist[-2:]], flush=True)
     app.log_win._close()
+    log_ok = log_ok and app.log_win is None
+    # 목록 보기·위치, 오른쪽 끌기로 타임라인 이동, 여러 개 한꺼번에 빼기
+    app.set_qview("simple")
+    simple_ok = tuple(app.qtree["displaycolumns"]) == ("chk", "name", "state")
+    app.set_qview("detail")
+    _shot = os.environ.get("VC_SHOT")
+    if _shot:
+        pump(0.5)
+        for nm, w in (("queue", app.qpanel), ("preview", app.pv), ("right", app.tree), ("root", app.root)):
+            print("geom-top", nm, w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height(), flush=True)
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab().save(_shot + "_top.png")
+        except Exception as ex:
+            print("shot fail", ex)
+    app._apply_qpos("left")
+    pump(0.6)
+    app.s["queue_pos"] = "left"
+    app._fit_panels()
+    pump(0.3)
+    left_ok = str(app.outer["orient"]) == "horizontal" and app.qpanel.winfo_ismapped()
+    if _shot:
+        for nm, w in (("queue", app.qpanel), ("preview", app.pv), ("right", app.tree), ("root", app.root)):
+            print("geom-left", nm, w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height(), flush=True)
+    if _shot:
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab().save(_shot + "_left.png")
+        except Exception:
+            pass
+    app.s["queue_pos"] = "top"
+    app._apply_qpos("top")
+    pump(0.4)
+    top_ok = str(app.outer["orient"]) == "vertical" and app.qpanel.winfo_ismapped()
+    d = app._dur()
+    app._set_view(0, d / 4)
+    v_before = app.view[0]
+    E = type("E", (), {})
+    e1, e2 = E(), E()
+    e1.x, e1.y, e2.x, e2.y = 300, 40, 150, 40
+    e2.x_root = e2.y_root = 0
+    app._r_press(e1)
+    app._r_motion(e2)
+    app._r_release(e2)
+    pan_ok = app.view[0] > v_before + 0.5
+    n_before = len(app.items)
+    app.qtree.selection_set(app.qtree.get_children())
+    pump(0.2)
+    app.remove_item()
+    pump(0.5)
+    bulk_ok = n_before >= 2 and len(app.items) == 0 and not app.qtree.get_children()
+    print("layout:", simple_ok, left_ok, top_ok, "pan:", pan_ok, "bulk:", n_before, bulk_ok, flush=True)
+    log_ok = log_ok and simple_ok and left_ok and top_ok and pan_ok and bulk_ok
     # 복구 화면 전환
     app.show_page("fix")
     pump(0.3)
