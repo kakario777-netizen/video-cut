@@ -7,6 +7,26 @@ import sys
 import threading
 
 NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def popen(*a, **k):
+    """subprocess.Popen + 메모리가 잠깐 모자라 실행이 안 될 때(WinError 8·1455) 정리 후 몇 번 다시 시도"""
+    import gc
+    import time
+    for i in range(4):
+        try:
+            return subprocess.Popen(*a, **k)
+        except OSError as e:
+            if getattr(e, "winerror", None) not in (8, 1455) or i == 3:
+                if getattr(e, "winerror", None) in (8, 1455):
+                    try:
+                        import errlog
+                        errlog.write("메모리 부족으로 실행 실패", str(e), detail=errlog.mem_info())
+                    except Exception:
+                        pass
+                raise
+            gc.collect()
+            time.sleep(2 + i * 2)
 EXE = ".exe" if sys.platform == "win32" else ""
 
 
@@ -37,9 +57,14 @@ def available():
 
 def run(args, timeout=None):
     """짧은 명령 실행 → (returncode, stdout bytes, stderr text)"""
-    p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                       creationflags=NOWIN, timeout=timeout)
-    return p.returncode, p.stdout, p.stderr.decode("utf-8", "replace")
+    p = popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        raise
+    return p.returncode, out, err.decode("utf-8", "replace")
 
 
 def _ratio(s):
@@ -55,8 +80,16 @@ def _ratio(s):
 
 def probe(path):
     """영상 정보: duration, vcodec, width, height, fps, pix_fmt, ten_bit, has_audio, acodec"""
-    rc, out, err = run([FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path],
-                       timeout=60)
+    cmd = [FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path]
+    try:
+        rc, out, err = run(cmd, timeout=60)
+    except subprocess.TimeoutExpired:
+        # 잠자던 외장 하드가 깨어나는 중이거나 아주 큰 파일 — 한 번 더 길게 기다림
+        try:
+            rc, out, err = run(cmd, timeout=240)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("영상 정보를 읽는 데 너무 오래 걸립니다 (5분).\n"
+                               "느린 외장·네트워크 드라이브이거나 다른 프로그램이 아직 쓰고 있는 파일일 수 있습니다.")
     if rc != 0:
         raise RuntimeError("영상 정보를 읽지 못했습니다.\n" + err[-500:])
     d = json.loads(out.decode("utf-8", "replace"))
@@ -102,7 +135,7 @@ def probe(path):
 
 def keyframes(path):
     """키프레임 시각 목록(초). 패킷 표시만 읽으므로 디코딩 없이 빠름"""
-    p = subprocess.Popen([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+    p = popen([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
                           "packet=pts_time,flags", "-of", "csv=p=0", path],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                          creationflags=NOWIN)
@@ -146,7 +179,7 @@ def play(path, start, dur=None, title="미리보기"):
     if dur:
         args += ["-t", f"{dur:.3f}"]
     args.append(path)
-    return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    return popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=NOWIN)
 
 
@@ -203,7 +236,7 @@ class Job:
         if self.cancelled:
             return -1, "취소됨"
         full = [FFMPEG, "-hide_banner", "-nostdin", "-progress", "pipe:1", "-nostats"] + args
-        self.proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        self.proc = popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                                      creationflags=NOWIN)
         if self.paused:
             self._signal(True)

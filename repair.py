@@ -53,7 +53,7 @@ def readable(path):
 
 
 def _run(cmd, job, log=None):
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+    p = fftools.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                          creationflags=fftools.NOWIN)
     if job is not None:
         job.proc = p

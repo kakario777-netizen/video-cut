@@ -209,7 +209,7 @@ def _run_decode(path, info, fps, mode, progress, job):
     import uuid
     thumb_file = os.path.join(cache_dir(), f"_thumbs_{os.getpid()}_{uuid.uuid4().hex[:8]}.raw")
     cmd = _decode_cmd(path, fps, mode, tiv, thumb_file)
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+    p = fftools.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                          creationflags=fftools.NOWIN, bufsize=W * H * 8)
     if job is not None:
         job.proc = p

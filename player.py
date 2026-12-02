@@ -35,6 +35,17 @@ def _kill(p):
                 p.kill()
         except Exception:
             pass
+        # 핸들·파이프를 바로 정리 (쌓이면 윈도우에서 메모리 부족으로 새 프로그램 실행이 안 됨)
+        for f in (p.stdout, p.stderr, p.stdin):
+            try:
+                if f:
+                    f.close()
+            except Exception:
+                pass
+        try:
+            p.wait(timeout=1)
+        except Exception:
+            pass
 
 
 def _atempo(speed):
@@ -87,7 +98,7 @@ class Player:
             cmd = [fftools.FFMPEG, "-v", "error", "-nostdin"] + (["-hwaccel", "cuda"] if gpu else []) + \
                   ["-ss", f"{t0:.3f}", "-i", path, "-an", "-sn", "-dn", "-vf", vf, "-f", "rawvideo", "-"]
             try:
-                p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                p = fftools.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      stdin=subprocess.DEVNULL, creationflags=fftools.NOWIN, bufsize=fsz * 2)
             except Exception:
                 p = None
@@ -114,7 +125,7 @@ class Player:
             if af:
                 a += ["-af", af]
             try:
-                self.aproc = subprocess.Popen(a + [path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                self.aproc = fftools.popen(a + [path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                               stderr=subprocess.DEVNULL, creationflags=fftools.NOWIN)
             except Exception:
                 self.aproc = None

@@ -33,6 +33,9 @@ def write(where, msg, path=None, exc=None, detail=None):
                  f"버전 {VERSION} · {platform.platform()}"]
         if path:
             lines.append(f"파일: {os.path.basename(path)}")
+        mi = mem_info()
+        if mi:
+            lines.append(mi)
         body = str(msg).strip()
         if "\n" in body:
             lines.append(body)
@@ -60,6 +63,40 @@ def write(where, msg, path=None, exc=None, detail=None):
                 pass
     except Exception:
         pass
+
+
+def mem_info():
+    """프로그램이 쓰는 메모리와 남은 메모리 (윈도우)"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        class MS(ctypes.Structure):
+            _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        pmc = PMC()
+        pmc.cb = ctypes.sizeof(PMC)
+        ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.windll.kernel32.GetCurrentProcess(),
+                                                 ctypes.byref(pmc), pmc.cb)
+        ms = MS()
+        ms.dwLength = ctypes.sizeof(MS)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+        g = 1024 ** 3
+        return (f"메모리: 이 프로그램 {pmc.PagefileUsage / 1024 ** 2:.0f}MB (최대 {pmc.PeakPagefileUsage / 1024 ** 2:.0f}MB) · "
+                f"PC 전체 사용 {ms.dwMemoryLoad}% · 남은 실메모리 {ms.ullAvailPhys / g:.1f}/{ms.ullTotalPhys / g:.1f}GB · "
+                f"남은 가상메모리 {ms.ullAvailPageFile / g:.1f}/{ms.ullTotalPageFile / g:.1f}GB")
+    except Exception:
+        return ""
 
 
 def read():
