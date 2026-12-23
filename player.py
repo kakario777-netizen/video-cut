@@ -86,7 +86,15 @@ class Player:
         _kill(self.aproc)
         self.vproc = self.aproc = None
 
-    def _run(self, gen, path, info, t0, size, speed, sound, use_gpu):
+    def _run(self, gen, *a):
+        try:
+            self._play(gen, *a)
+        except (ValueError, OSError):
+            # 정지·이동으로 읽던 통로가 닫힌 것은 정상
+            if gen == self.gen:
+                self.playing = False
+
+    def _play(self, gen, path, info, t0, size, speed, sound, use_gpu):
         w, h = size
         out_fps = min(info.get("fps") or 30.0, 30.0)
         step_fps = out_fps / speed          # 영상 시간 기준 프레임 간격
@@ -119,7 +127,10 @@ class Player:
             if gen == self.gen:
                 self.playing = False
             return
-        if sound and info.get("has_audio") and fftools.FFPLAY and gen == self.gen:
+        if gen != self.gen:
+            _kill(p)
+            return
+        if sound and info.get("has_audio") and fftools.FFPLAY:
             a = [fftools.FFPLAY, "-nodisp", "-autoexit", "-loglevel", "quiet", "-vn", "-sn", "-ss", f"{t0:.3f}"]
             af = _atempo(speed)
             if af:
@@ -129,6 +140,10 @@ class Player:
                                               stderr=subprocess.DEVNULL, creationflags=fftools.NOWIN)
             except Exception:
                 self.aproc = None
+            if gen != self.gen:             # 소리를 띄우는 사이 정지됨
+                _kill(self.aproc)
+                _kill(p)
+                return
         start = time.perf_counter()
         k = 0
         buf = first

@@ -89,20 +89,29 @@ def load_settings():
     s = dict(analyzer.DEFAULTS)
     s.update({"quality": 24, "encoder": "auto", "export_mode": "auto", "geometry": "1560x940",
               "preview_q": "1/2", "darken": True, "skip_cut": False, "sound": True, "speed": "1x"})
-    try:
-        with open(settings_file(), encoding="utf-8") as f:
-            s.update(json.load(f))
-    except Exception:
-        pass
+    for p in (settings_file(), settings_file() + ".bak"):
+        try:
+            with open(p, encoding="utf-8") as f:
+                s.update(json.load(f))
+            break
+        except Exception:
+            continue            # 저장 중 꺼져 깨졌으면 바로 앞 저장본으로
     return s
 
 
 def save_settings(s):
+    # 임시 파일에 다 쓴 뒤 바꿔치기 → 쓰는 도중 꺼져도 목록이 날아가지 않음
+    p = settings_file()
     try:
-        with open(settings_file(), "w", encoding="utf-8") as f:
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(s, f, ensure_ascii=False, indent=1)
-    except Exception:
-        pass
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.isfile(p):
+            os.replace(p, p + ".bak")
+        os.replace(p + ".tmp", p)
+    except Exception as e:
+        errlog.write("설정 저장", f"{type(e).__name__}: {e}", exc=e)
 
 
 def segs_file(path, fps):
@@ -139,7 +148,7 @@ def apply_theme(root):
                  bordercolor=LINE, focusthickness=0)
     st.map("TButton", background=[("disabled", PANEL), ("pressed", "#2a2e35"), ("active", "#3a3f49")],
            foreground=[("disabled", "#666b73")])
-    st.configure("Tool.TButton", padding=(8, 3))
+    st.configure("Tool.TButton", padding=(8, 3), width=-4)     # 글자 길이에 맞춤 (좁은 화면에서 안 잘리게)
     st.configure("Accent.TButton", background=ACCENT, foreground="#08201b", font=FONT_B, padding=(18, 6),
                  bordercolor=ACCENT)
     st.map("Accent.TButton", background=[("disabled", "#2d5a52"), ("pressed", ACCENT_D), ("active", "#3fd8bc")])
@@ -149,6 +158,10 @@ def apply_theme(root):
     st.configure("TabOn.TButton", background=BG, foreground=ACCENT, padding=(14, 6), bordercolor=ACCENT,
                  font=FONT_B)
     st.map("TabOn.TButton", background=[("active", BG)])
+    for k in ("Tab", "TabOn"):              # 목록 보기 전환용 작은 버튼
+        st.configure(f"Q{k}.TButton", **{o: st.lookup(f"{k}.TButton", o) for o in
+                                          ("background", "foreground", "bordercolor", "font")}, padding=(8, 3))
+        st.map(f"Q{k}.TButton", background=[("active", PANEL2 if k == "Tab" else BG)])
     st.configure("Play.TButton", background=PANEL2, font=("맑은 고딕", 11, "bold"), padding=(14, 4))
     st.configure("TCheckbutton", background=PANEL, foreground=TEXT, indicatorbackground=PANEL2,
                  indicatorforeground=ACCENT, focusthickness=0)
@@ -202,6 +215,10 @@ class App:
         self.aw_thread = None
         self.aw_job = None
         self.aw_current = None
+        self.pl_queue = []       # 길이·형식 읽기 대기 (한꺼번에 띄우지 않고 차례로)
+        self.pl_running = False
+        self.cnt_due = False
+        self.batch_only = False
         self.fg_path = None
         self.crop = None         # 지금 영상의 자동 크롭 계획
         self.q = []
@@ -230,6 +247,8 @@ class App:
         root.after(100, self._poll)
         root.after(16, self._display_loop)
         threading.Thread(target=self._quiet_check, daemon=True).start()
+        threading.Thread(target=analyzer.clean_temp, daemon=True).start()
+        root.after(8000, self._recheck_missing)
         root.after(300, self._restore_queue)
         root.after(150, self._fit_panels)
         if not fftools.available():
@@ -296,7 +315,7 @@ class App:
 
         tr = ttk.Frame(left, style="Panel.TFrame", padding=(10, 6))
         tr.pack(fill="x")
-        self.time_lbl = ttk.Label(tr, text="00:00.0 / 00:00", style="Time.TLabel", width=22)
+        self.time_lbl = ttk.Label(tr, text="00:00.0 / 00:00", style="Time.TLabel", width=18)
         self.time_lbl.pack(side="left")
         mid_btns = ttk.Frame(tr, style="Panel.TFrame")
         mid_btns.pack(side="left", padx=(10, 0))
@@ -308,7 +327,9 @@ class App:
         btn(mid_btns, "다음 구간 ▶|", lambda: self.jump_seg(1)).pack(side="left")
 
         opt = ttk.Frame(tr, style="Panel.TFrame")
-        opt.pack(side="right")
+        tr.bind("<Configure>", lambda e: self._flow_opts(e.width))
+        self.tr_parts = (self.time_lbl, mid_btns, opt)
+        self.opt_two = None
         self.dark_var = tk.BooleanVar(value=bool(self.s.get("darken", True)))
         self.skip_var = tk.BooleanVar(value=bool(self.s.get("skip_cut", False)))
         self.sound_var = tk.BooleanVar(value=bool(self.s.get("sound", True)))
@@ -338,13 +359,20 @@ class App:
         rp.pack(fill="both", expand=True)
         qh = ttk.Frame(qp, style="Panel.TFrame")
         qh.pack(fill="x")
-        ttk.Label(qh, text="영상 목록", style="Head.TLabel").pack(side="left")
+        self.q_head = qh
+        ttk.Label(qh, text="영상 목록", style="Head.TLabel").grid(row=0, column=0, sticky="w")
         self.q_lbl = ttk.Label(qh, text="", style="Sub.TLabel")
-        self.q_lbl.pack(side="left", padx=8)
+        self.q_lbl.grid(row=0, column=1, sticky="w", padx=8)
+        self.q_hint = ttk.Label(qh, text="출력 칸 클릭 = 체크/해제 · Ctrl·Shift+클릭으로 여러 개 선택", style="Sub.TLabel")
+        qh.columnconfigure(2, weight=1)
+        self.q_rm = ttk.Frame(qh, style="Panel.TFrame")
+        for txt, cmd in (("선택 빼기", self.remove_item), ("완료 빼기", self.clear_done), ("모두 빼기", self.clear_all)):
+            btn(self.q_rm, txt, cmd, width=8).pack(side="left", padx=(0, 4))
+        self.q_view = ttk.Frame(qh, style="Panel.TFrame")
         self.qview_btns = {}
-        for key, txt in (("detail", "자세히"), ("simple", "간단히")):
-            b = btn(qh, txt, lambda k=key: self.set_qview(k), "Tab.TButton")
-            b.pack(side="right", padx=(2, 0))
+        for key, txt in (("simple", "간단히"), ("detail", "자세히")):
+            b = btn(self.q_view, txt, lambda k=key: self.set_qview(k), "QTab.TButton", width=6)
+            b.pack(side="left", padx=(0, 2))
             self.qview_btns[key] = b
         qf = ttk.Frame(qp, style="Panel.TFrame")
         qf.pack(fill="both", expand=True, pady=(6, 0))
@@ -365,22 +393,13 @@ class App:
         self.qtree.bind("<<TreeviewSelect>>", self._qtree_sel)
         self.qtree.bind("<Delete>", lambda e: (self.remove_item(), "break")[1])
         self.qtree.bind("<Control-a>", lambda e: (self.qtree.selection_set(self.qtree.get_children()), "break")[1])
-        qb = ttk.Frame(qp, style="Panel.TFrame")
-        qb.pack(fill="x", pady=(6, 0))
-        btn(qb, "영상 추가", self.open_file).pack(side="left")
-        btn(qb, "선택 빼기", self.remove_item).pack(side="left", padx=4)
-        btn(qb, "완료 빼기", self.clear_done).pack(side="left")
-        btn(qb, "모두 빼기", self.clear_all).pack(side="left", padx=4)
-        qhint = ttk.Label(qp, text="출력 칸 클릭 = 체크/해제 · Ctrl·Shift+클릭으로 여러 개 선택 후 Delete = 빼기",
-                          style="Sub.TLabel")
-        # 버튼·안내가 먼저 자리를 잡고 목록은 남는 공간만 (화면 배율이 커도 안 잘리게)
-        qf.pack_forget()
-        qb.pack_forget()
-        qhint.pack(side="bottom", anchor="w", pady=(3, 0))
-        qb.pack(side="bottom", fill="x", pady=(6, 0))
-        qf.pack(fill="both", expand=True, pady=(6, 0))
         self.page_rpw = None
-        ttk.Label(rp, text="잘라낼 구간", style="Head.TLabel").pack(anchor="w")
+        rb = ttk.Frame(rp, style="Panel.TFrame")
+        rb.pack(fill="x")
+        ttk.Label(rb, text="잘라낼 구간", style="Head.TLabel").pack(side="left")
+        btn(rb, "모두 살리기", lambda: self.all_cut(False)).pack(side="right")
+        btn(rb, "모두 자르기", lambda: self.all_cut(True)).pack(side="right", padx=4)
+        btn(rb, "다시 찾기", self.redetect).pack(side="right")
         self.sum_lbl = ttk.Label(rp, text="영상을 열면 자동으로 찾습니다.", style="Sub.TLabel", justify="left")
         self.sum_lbl.pack(anchor="w", pady=(2, 6))
         tf = ttk.Frame(rp, style="Panel.TFrame")
@@ -398,11 +417,6 @@ class App:
         for k, c in analyzer.KIND_COLORS.items():
             self.tree.tag_configure("k_" + k, foreground=TEXT)
         self.tree.bind("<<TreeviewSelect>>", self._tree_sel)
-        rb = ttk.Frame(rp, style="Panel.TFrame")
-        rb.pack(fill="x", pady=(8, 0))
-        btn(rb, "다시 찾기", self.redetect).pack(side="left")
-        btn(rb, "모두 자르기", lambda: self.all_cut(True)).pack(side="left", padx=4)
-        btn(rb, "모두 살리기", lambda: self.all_cut(False)).pack(side="left")
 
         ex = ttk.LabelFrame(rp, text="내보내기 설정", padding=(10, 8))
         ex.pack(fill="x", pady=(14, 0))
@@ -433,10 +447,9 @@ class App:
         self.one_btn.pack(side="left")
         btn(eb, "원본 폴더로", lambda: self.dir_var.set("")).pack(side="right")
         # 내보내기 설정은 항상 보이게: 아래부터 채우고 목록이 남는 공간을 씀
-        for w in (tf, rb, ex):
+        for w in (tf, ex):
             w.pack_forget()
-        ex.pack(side="bottom", fill="x", pady=(12, 0))
-        rb.pack(side="bottom", fill="x", pady=(8, 0))
+        ex.pack(side="bottom", fill="x", pady=(8, 0))
         tf.pack(fill="both", expand=True)
 
         # 타임라인
@@ -521,11 +534,21 @@ class App:
             old.destroy()
         o = ttk.PanedWindow(self.page_body, orient="vertical" if pos == "top" else "horizontal")
         o.pack(fill="both", expand=True)
+        o.bind("<ButtonRelease-1>", self._keep_sash)
         o.add(self.qpanel, weight=1)
         o.add(self.page_midpw, weight=5)
         self.qpanel.lift()
         self.page_midpw.lift()
         self.outer = o
+        # 위: 한 줄에 모두 (목록이 넓게 보이게) / 왼쪽: 폭이 좁으니 두 줄로
+        if pos == "top":
+            self.q_hint.grid(row=0, column=2, sticky="w", padx=8)
+            self.q_rm.grid(row=0, column=3, columnspan=1, sticky="e", pady=0)
+            self.q_view.grid(row=0, column=4, columnspan=1, sticky="e", padx=(8, 0), pady=0)
+        else:
+            self.q_hint.grid_remove()
+            self.q_view.grid(row=1, column=0, columnspan=5, sticky="w", padx=0, pady=(5, 0))
+            self.q_rm.grid(row=2, column=0, columnspan=5, sticky="w", pady=(5, 0))
         if old is not None:
             self.root.after(80, self._fit_panels)
 
@@ -541,7 +564,7 @@ class App:
         st.configure("Simple.Treeview", rowheight=max(18, rh - 6))
         self.qtree.configure(style="Simple.Treeview" if mode == "simple" else "Treeview")
         for k, b in self.qview_btns.items():
-            b.config(style="TabOn.TButton" if k == mode else "Tab.TButton")
+            b.config(style="QTabOn.TButton" if k == mode else "QTab.TButton")
         if save:
             self.s["queue_view"] = mode
             self._save_settings_only()
@@ -595,6 +618,33 @@ class App:
             self.crop["edited"] = True          # 손댄 크롭은 버전이 바뀌어도 다시 계산하지 않음
             layout.save(self.path, int(self.analysis.fps), self.crop)
 
+    def _flow_opts(self, width):
+        """재생 버튼 옆 옵션: 폭이 넉넉하면 한 줄, 좁으면 아래 줄로 (안 보이는 일 없게)"""
+        a, b, opt = self.tr_parts
+        two = a.winfo_reqwidth() + b.winfo_reqwidth() + opt.winfo_reqwidth() + 50 > width
+        if two == self.opt_two:
+            return
+        self.opt_two = two
+        for w in self.tr_parts:
+            w.pack_forget()
+        if two:
+            opt.pack(side="bottom", anchor="w", pady=(5, 0))
+        a.pack(side="left")
+        b.pack(side="left", padx=(10, 0))
+        if not two:
+            opt.pack(side="right")
+
+    def _saved_sash(self, pos, total):
+        """직접 끌어서 맞춘 목록 크기 (창 크기 대비 비율로 기억)"""
+        r = self.s.get("sash_" + pos)
+        return int(total * r) if isinstance(r, (int, float)) and 0.08 < r < 0.8 else None
+
+    def _keep_sash(self, _e=None):
+        top = self.s.get("queue_pos", "top") == "top"
+        total = self.outer.winfo_height() if top else self.outer.winfo_width()
+        if total > 300:
+            self.s["sash_top" if top else "sash_left"] = round(self.outer.sashpos(0) / total, 3)
+
     def _fit_panels(self):
         """켤 때 오른쪽 패널을 글자가 안 잘리는 폭·높이로 (화면 배율 반영)"""
         try:
@@ -608,11 +658,11 @@ class App:
             if self.s.get("queue_pos", "top") == "top":
                 oh = o.winfo_height()
                 if oh > 300:
-                    o.sashpos(0, int(min(oh * 0.32, max(170 * sc, oh * 0.2))))
+                    o.sashpos(0, self._saved_sash("top", oh) or int(min(oh * 0.4, max(190 * sc, oh * 0.27))))
             else:
                 ow = o.winfo_width()
                 if ow > 600:
-                    o.sashpos(0, int(min(ow * 0.3, max(320 * sc, ow * 0.2))))
+                    o.sashpos(0, self._saved_sash("left", ow) or int(min(ow * 0.3, max(330 * sc, ow * 0.2))))
                     self.root.update_idletasks()
                     tw = self.page_midpw.winfo_width()
                     want = int(min(tw * 0.42, max(430 * sc, tw * 0.3)))
@@ -820,7 +870,7 @@ class App:
         if kind == "aprog":
             path, r, msg = m[1], m[2], m[3]
             it = self._item(path)
-            if it:
+            if it and it["state"] not in ("done", "paused", "exporting"):
                 it["state"], it["pct"] = "analyzing", r
                 self._qrow(it)
             if path == self.path:
@@ -836,18 +886,19 @@ class App:
         elif kind == "afail":
             path, msg = m[1], m[2]
             it = self._item(path)
-            if it:
+            first = not (it and it.get("msg") == msg and it["state"] == "error")
+            if it and it["state"] not in ("done", "paused", "exporting"):
                 it["state"] = "error" if msg != "취소됨" else "wait"
                 it["msg"] = msg
                 self._qrow(it)
-                if msg == "취소됨" and path != self.path:
+                if msg == "취소됨" and path != self.path and not self.exporting:
                     self.root.after(300, lambda p=path: self._item(p) and self._item(p)["state"] == "wait"
                                     and self.queue_analysis(p))   # 다른 영상으로 넘어가며 멈춘 분석은 뒤에서 다시
             if path == self.path:
                 self.prog.config(value=0)
                 self.status(msg.splitlines()[0])
-                if msg != "취소됨":
-                    messagebox.showerror(APP_NAME, f"{os.path.basename(path)}\n\n{msg}\n\n"
+                if msg != "취소됨" and first:
+                    self._alert(f"{os.path.basename(path)}\n\n{msg}\n\n"
                                                    "녹화가 중간에 끊긴 파일이면 위쪽 '깨진 영상 복구'에서 고칠 수 있습니다.")
         elif kind == "item":
             it = self._item(m[1])
@@ -884,7 +935,7 @@ class App:
                 if self.last_img is not None and not self.player.playing:
                     self._render(self.last_img, self.t)
         elif kind == "fixerr":
-            messagebox.showerror(APP_NAME, f"{m[1]}\n\n{m[2]}")
+            self._alert(f"{m[1]}\n\n{m[2]}")
         elif kind == "fix_done":
             done, add, cancelled = m[1], m[2], m[3]
             self._set_exporting(False)
@@ -895,6 +946,10 @@ class App:
                 self.status(f"복구 끝 — {len(done)}개를 '자르기·인코딩' 목록에 추가했습니다.")
         elif kind == "upd":
             self.upd_btn.config(text=m[1])
+
+    def _alert(self, msg):
+        """오류 창 — 창이 떠 있는 동안에도 진행 표시·저장이 멈추지 않게 따로 띄움"""
+        self.root.after(10, lambda: messagebox.showerror(APP_NAME, msg))
 
     def _set_exporting(self, b):
         self.exporting = b
@@ -972,22 +1027,40 @@ class App:
         except OSError:
             return False
 
-    def add_files(self, paths, select=True):
+    def add_files(self, paths, select=True, saved=None):
+        """saved: 지난번 목록 정보 {경로: 저장값} — 완료·멈춤 상태를 그대로 살림"""
+        saved = saved or {}
+        have = {it["path"] for it in self.items}
         added = []
         for p in paths:
             p = os.path.normpath(os.path.abspath(p))
-            if not os.path.isfile(p) or self._item(p):
+            x = saved.get(p)
+            here = os.path.isfile(p)
+            if p in have or (not here and x is None):
                 continue
+            have.add(p)
             it = {"path": p, "include": True, "reviewed": False, "state": "wait", "pct": 0.0, "dur": None}
-            if self._cached(p):
+            if not here:
+                it.update(state="missing", saved=x)
+            elif self._cached(p):
                 it["state"] = "ready"
+            if x is not None:
+                it["include"] = x.get("include", True)
+                it["reviewed"] = x.get("reviewed", False)
+                it["out"] = x.get("out", "")
+                if here and (x.get("done") or x.get("state") == "paused"):
+                    it["state"] = "done" if x.get("done") else "paused"
+                    it["pct"] = x.get("pct", 0.0)
+                    if it["state"] == "paused" and it["out"]:     # 갑자기 꺼졌어도 실제로 끝낸 만큼 표시
+                        it["pct"] = max(it["pct"], exporter.encode_progress(p, it["out"]))
             self.items.append(it)
             added.append(it)
             self.s["last_dir"] = os.path.dirname(p)
         for it in added:
             self.qtree.insert("", "end", iid=it["path"], values=("", "", "", ""))
             self._qrow(it)
-            threading.Thread(target=self._probe_len, args=(it["path"],), daemon=True).start()
+            if it["state"] != "missing":
+                self._want_len(it["path"])
             if it["state"] == "wait":
                 self.queue_analysis(it["path"])
         self._save_queue()
@@ -995,6 +1068,45 @@ class App:
             self.switch_to(added[0]["path"])
         elif added:
             self.status(f"영상 {len(added)}개를 목록에 추가했습니다. 뒤에서 차례로 분석합니다.")
+
+    def _want_len(self, path):
+        """길이·형식 읽기 예약. 수백 개를 넣어도 하나씩만 읽음 (한꺼번에 띄우면 메모리·하드가 못 버팀)"""
+        with self.aw_lock:
+            self.pl_queue.append(path)
+            if self.pl_running:
+                return
+            self.pl_running = True
+        threading.Thread(target=self._len_loop, daemon=True).start()
+
+    def _len_loop(self):
+        while True:
+            with self.aw_lock:
+                if not self.pl_queue:
+                    self.pl_running = False
+                    return
+                path = self.pl_queue.pop(0)
+            if self._item(path):
+                self._probe_len(path)
+
+    def _recheck_missing(self):
+        """빠져 있던 드라이브가 다시 연결되면 그 영상들을 되살림"""
+        back = [it for it in self.items if it["state"] == "missing" and os.path.isfile(it["path"])]
+        for it in back:
+            self._revive(it)
+        if back:
+            self._save_queue()
+            self.status(f"다시 연결된 영상 {len(back)}개를 목록에서 쓸 수 있습니다.")
+        self.root.after(8000, self._recheck_missing)
+
+    def _revive(self, it):
+        x = it.pop("saved", None) or {}
+        it["state"] = "done" if x.get("done") else "paused" if x.get("state") == "paused" else \
+            "ready" if self._cached(it["path"]) else "wait"
+        it["pct"] = x.get("pct", 0.0)
+        self._qrow(it)
+        self._want_len(it["path"])
+        if it["state"] == "wait" and not self.exporting:
+            self.queue_analysis(it["path"])
 
     def _probe_len(self, path):
         try:
@@ -1019,6 +1131,8 @@ class App:
             txt = "완료"
         elif st == "paused":
             txt = f"멈춤 {int(it.get('pct', 0) * 100)}%"
+        elif st == "missing":
+            txt = "파일 없음"
         else:
             txt = "오류"
         tags = []
@@ -1026,7 +1140,7 @@ class App:
             tags.append("off")
         if st == "done":
             tags.append("done")
-        if st == "error":
+        if st in ("error", "missing"):
             tags.append("err")
         if it["path"] == self.path:
             tags.append("cur")
@@ -1034,6 +1148,12 @@ class App:
         self.qtree.item(it["path"], tags=tags, values=(
             "✔" if it["include"] else "—", ("▶ " if it["path"] == self.path else "") + name,
             fftools.fmt_time(it["dur"]) if it.get("dur") else "", it.get("fmt", ""), txt))
+        if not self.cnt_due:            # 개수 표시는 몰아서 한 번만 (수백 개일 때 느려지지 않게)
+            self.cnt_due = True
+            self.root.after(60, self._count_row)
+
+    def _count_row(self):
+        self.cnt_due = False
         n_on = sum(1 for x in self.items if x["include"])
         self.q_lbl.config(text=f"{len(self.items)}개 · 출력 체크 {n_on}개")
         self._update_export_btn()
@@ -1106,6 +1226,9 @@ class App:
         q = []
         for it in self.items:
             st = it["state"]
+            if st == "missing":             # 드라이브가 빠져 있어도 목록·진행 상태는 그대로 보관
+                q.append(dict(it.get("saved") or {}, path=it["path"], include=it["include"]))
+                continue
             if st == "exporting":
                 st = "paused"
             q.append({"path": it["path"], "include": it["include"], "reviewed": it.get("reviewed", False),
@@ -1116,25 +1239,21 @@ class App:
         self._save_settings_only()
 
     def _restore_queue(self):
-        q = [x for x in self.s.get("queue", []) if os.path.isfile(x.get("path", ""))]
+        q = [x for x in self.s.get("queue", []) if x.get("path")]
         if not q:
             return
-        self.add_files([x["path"] for x in q], select=False)
-        for x in q:
-            it = self._item(os.path.normpath(os.path.abspath(x["path"])))
-            if it:
-                it["include"] = x.get("include", True)
-                it["reviewed"] = x.get("reviewed", False)
-                if x.get("done") and it["state"] == "ready":
-                    it["state"] = "done"
-                elif x.get("state") == "paused":
-                    it["state"] = "paused"
-                    it["out"] = x.get("out", "")
-                    it["pct"] = x.get("pct", 0.0)
-                self._qrow(it)
         cur = self.s.get("current")
+        saved = {os.path.normpath(os.path.abspath(x["path"])): x for x in q}
+        self.add_files(list(saved), select=False, saved=saved)
         target = self._item(os.path.normpath(cur)) if cur else None
-        self.switch_to((target or self.items[0])["path"])
+        if not target or target["state"] == "missing":
+            target = next((it for it in self.items if it["state"] != "missing"), None)
+        lost = sum(1 for it in self.items if it["state"] == "missing")
+        if lost:
+            self.root.after(1500, lambda: self.status(
+                f"지금 찾을 수 없는 영상 {lost}개는 목록에 남겨 두었습니다. 드라이브를 연결하면 자동으로 살아납니다."))
+        if target:
+            self.switch_to(target["path"])
         n = sum(1 for it in self.items if it["state"] == "paused")
         if n:
             self.root.after(1500, lambda: self.status(
@@ -1160,7 +1279,7 @@ class App:
             if path in self.aw_queue or path == self.aw_current:
                 return
             self.aw_queue.append(path)
-            if self.aw_thread is None or not self.aw_thread.is_alive():
+            if self.aw_thread is None:
                 self.aw_thread = threading.Thread(target=self._aw_loop, daemon=True)
                 self.aw_thread.start()
 
@@ -1169,6 +1288,7 @@ class App:
             with self.aw_lock:
                 if not self.aw_queue:
                     self.aw_current = None
+                    self.aw_thread = None       # 같은 잠금 안에서 끝냄 → 새로 넣은 영상이 묻히지 않음
                     return
                 path = self.aw_queue.pop(0)
                 self.aw_current = path
@@ -1181,6 +1301,8 @@ class App:
 
     def _analyze_work(self, path, job, foreground, use_cache=True, keep_saved=True):
         try:
+            if job.cancelled:
+                raise RuntimeError("취소됨")
             info = fftools.probe(path)
             if foreground:
                 self.post("probed", path, info)
@@ -1213,6 +1335,11 @@ class App:
         it = self._item(path)
         if not it:
             return
+        if it["state"] == "missing":
+            if not os.path.isfile(path):
+                self.status("파일을 찾을 수 없습니다. 외장·네트워크 드라이브가 연결돼 있는지 확인해주세요: " + path)
+                return
+            self._revive(it)
         self.pause()
         self._save_state()
         old = self.path
@@ -1251,6 +1378,8 @@ class App:
         job = self.fg_job
 
         def work():
+            if not self._cached(path):
+                time.sleep(0.3)         # 빠르게 넘기는 중이면 분석을 시작하지 않음
             self._analyze_work(path, job, foreground=False, use_cache=use_cache, keep_saved=keep_saved)
             if self.fg_job is job:
                 self.fg_job = None
@@ -1259,6 +1388,9 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _probe_only(self, path):
+        time.sleep(0.12)
+        if path != self.path:           # 빠르게 넘기는 중이면 읽지 않음
+            return
         try:
             self.post("probed", path, fftools.probe(path))
         except Exception as e:
@@ -1304,14 +1436,16 @@ class App:
         self.refresh()
         if self.segs:
             self.select(0)
+        nsus = sum(1 for g in self.segs if g.get("kind") == "blur2" and not g.get("cut"))
         msg = "이전에 확인하던 내용을 불러왔습니다. (새로 찾으려면 '다시 찾기')" if restored else \
-            f"분석 완료 — 잘라낼 구간 {len(self.segs)}개. 타임라인에서 확인하고 경계를 끌어 조절하세요."
+            f"분석 완료 — 잘라낼 구간 {sum(1 for g in self.segs if g.get('cut'))}개" + (
+                f", 흐림 의심 {nsus}개(확인 후 X 키로 자르기)" if nsus else "") + ". 타임라인에서 확인하고 경계를 끌어 조절하세요."
         self.status(msg)
 
     def redetect(self):
         if not self.path or self.analysis is None:
             return
-        if any(not s.get("auto", True) for s in self.segs) or not all(s.get("cut") for s in self.segs):
+        if any(not s.get("auto", True) for s in self.segs) or any(bool(s.get("cut")) == (s.get("kind") == "blur2") for s in self.segs):
             if not messagebox.askyesno(APP_NAME, "직접 고친 내용이 사라지고 설정 기준으로 다시 찾습니다. 계속할까요?"):
                 return
         if int(self.analysis.fps) != int(self.s.get("analysis_fps", 5)):
@@ -1329,8 +1463,9 @@ class App:
     def _pv_size(self):
         """프리뷰 디코딩 크기 (화질 선택 반영, 짝수)"""
         f = dict(PREVIEW_Q).get(self.pq_var.get(), 0.5)
-        w = max(160, int(self.info["width"] * f)) // 2 * 2
-        h = max(90, int(self.info["height"] * f)) // 2 * 2
+        # 세로로 돌려 찍은 영상(회전 정보)도 찌그러지지 않게 '보이는' 크기 기준
+        w = max(2, int((self.info.get("disp_w") or self.info["width"]) * f)) // 2 * 2
+        h = max(2, int((self.info.get("disp_h") or self.info["height"]) * f)) // 2 * 2
         return w, h
 
     def _layout_preview(self):
@@ -2229,10 +2364,10 @@ class App:
         if self.analysis is None:
             messagebox.showinfo(APP_NAME, "분석이 끝난 뒤 내보낼 수 있습니다.")
             return
-        self.start_export([self._item(self.path)])
+        self.start_export([self._item(self.path)], only=True)
 
     def export_all(self):
-        todo = [it for it in self.items if it["include"] and it["state"] != "done"]
+        todo = [it for it in self.items if it["include"] and it["state"] not in ("done", "missing")]
         if not todo:
             if any(it["include"] for it in self.items):
                 if messagebox.askyesno(APP_NAME, "체크한 영상이 모두 이미 완료 상태입니다. 다시 내보낼까요?"):
@@ -2241,14 +2376,15 @@ class App:
                             it["state"] = "ready"
                             it["out"] = ""
                             self._qrow(it)
-                    todo = [it for it in self.items if it["include"]]
+                    todo = [it for it in self.items if it["include"] and it["state"] != "missing"]
             else:
                 messagebox.showinfo(APP_NAME, "영상 목록에서 내보낼 영상을 체크(출력 칸)해주세요.")
             if not todo:
                 return
         self.start_export(todo)
 
-    def start_export(self, todo):
+    def start_export(self, todo, only=False):
+        """only: '이 영상만 내보내기' — 고른 것만 (출력 체크·완료 여부와 상관없이)"""
         if self.exporting or not todo:
             return
         d = self.dir_var.get().strip()
@@ -2300,21 +2436,21 @@ class App:
         cur_path, cur_segs = self.path, [dict(x) for x in self.segs] if self.analysis is not None else None
         settings["out_dir_now"] = d
         for it in todo:
-            if it["state"] == "error":
+            if it["state"] == "error" or (only and it["state"] == "done"):
                 it["state"] = "ready"
             if it["state"] != "paused":
                 it["pct"] = 0.0
         self.batch_first = [it["path"] for it in todo]
         self.batch_tried = set()
+        self.batch_only = only
         self._update_export_btn()
         threading.Thread(target=self._batch_work, args=(mode, settings, job), daemon=True).start()
 
     def _next_batch_item(self):
         """다음에 처리할 영상: 처음 고른 것들 먼저, 그 뒤 새로 체크된 것"""
-        items = list(self.items)
-        order = [self._item(p) for p in self.batch_first] + items
+        order = [self._item(p) for p in self.batch_first] + ([] if self.batch_only else list(self.items))
         for it in order:
-            if it and it["include"] and it["state"] not in ("done", "error") and it["path"] not in self.batch_tried:
+            if it and (it["include"] or self.batch_only) and it["state"] not in ("done", "error", "missing") and it["path"] not in self.batch_tried:
                 self.batch_tried.add(it["path"])
                 return dict(it)
         return None
@@ -2332,7 +2468,7 @@ class App:
             out = it.get("out") or ""
             if not out or os.path.exists(out):
                 out = self._out_path(path, set(), settings.get("out_dir_now", ""))
-            left = sum(1 for x in self.items if x["include"] and x["state"] not in ("done", "error")
+            left = 0 if self.batch_only else sum(1 for x in list(self.items) if x["include"] and x["state"] not in ("done", "error", "missing")
                        and x["path"] not in self.batch_tried)
             head = f"[{k}번째 · 남은 {left}개] {name}"
 
@@ -2400,11 +2536,13 @@ class App:
                 self.queue_analysis(it["path"])
         if not results:
             return
-        if ok:
+        def ask():
             if messagebox.askyesno(APP_NAME, "\n".join(lines) + "\n\n저장된 폴더를 열까요?"):
                 self.reveal(ok[-1][1])
+        if ok:
+            self.root.after(10, ask)
         else:
-            messagebox.showerror(APP_NAME, "\n".join(lines))
+            self._alert("\n".join(lines))
 
     def cancel(self):
         if self.exporting and self.job:
@@ -2973,6 +3111,72 @@ class UpdateDialog(tk.Toplevel):
             self.after(100, self._poll)
 
 
+def _bulk_test(app, pump):
+    """많은 영상 한꺼번에 추가·빠른 이동·'이 영상만' 내보내기·드라이브 빠짐 점검"""
+    import shutil
+    import tempfile
+    import time
+    d = tempfile.mkdtemp(prefix="videocut_bulk_")
+    base = os.path.join(d, "v000.mp4")
+    rc, _, err = fftools.run([fftools.FFMPEG, "-y", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                              "testsrc2=s=320x180:r=30:d=6", "-c:v", "libx264", "-preset", "ultrafast", "-g", "30",
+                              "-pix_fmt", "yuv420p", base], timeout=60)
+    paths = [base]
+    for k in range(1, 60):
+        paths.append(os.path.join(d, f"v{k:03d}.mp4"))
+        shutil.copy(base, paths[-1])
+    live, peak, lock, real = [0], [0], threading.Lock(), fftools._probe
+
+    def probe(p):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            return real(p)
+        finally:
+            with lock:
+                live[0] -= 1
+    fftools._probe = probe
+    try:
+        app.add_files(paths)
+        for p in paths[:12]:
+            app.switch_to(p)
+            pump(0.05)
+        end = time.time() + 240
+        while time.time() < end and not all(it.get("fmt") and it["state"] == "ready" for it in app.items):
+            pump(0.1)
+    finally:
+        fftools._probe = real
+    ready = all(it["state"] == "ready" for it in app.items)
+    out = os.path.join(d, "out")
+    app.dir_var.set(out)
+    app._item(app.path)["include"] = False
+    app.export_current()
+    end = time.time() + 120
+    while app.exporting and time.time() < end:
+        pump(0.1)
+    pump(0.3)
+    only = len([f for f in os.listdir(out) if f.endswith(".mp4")]) == 1
+    # 드라이브가 빠졌다 다시 연결됨
+    app._item(paths[5])["state"] = "done"
+    app._save_queue()
+    os.rename(paths[5], paths[5] + ".off")
+    q = [dict(x) for x in app.s["queue"]]
+    app.remove_item([it["path"] for it in app.items])
+    app.s["queue"] = q
+    app._restore_queue()
+    gone = app._item(paths[5]) and app._item(paths[5])["state"] == "missing"
+    app._save_queue()
+    os.rename(paths[5] + ".off", paths[5])
+    app._recheck_missing()
+    back = app._item(paths[5])["state"] == "done"
+    app.remove_item([it["path"] for it in app.items])
+    pump(0.5)
+    ok = rc == 0 and ready and peak[0] <= 6 and only and bool(gone) and back
+    print(f"bulk: ready={ready} peak={peak[0]} only={only} missing={bool(gone)} back={back} ok={ok}", flush=True)
+    return ok
+
+
 def _ui_test(app, root):
     """화면 쪽 점검: 테스트 영상을 열어 목록·타임라인·끌기·재생·탐색 확인"""
     import glob
@@ -3219,6 +3423,7 @@ def _ui_test(app, root):
     app.err_win._close()
     print("errlog:", badge, err_ok, flush=True)
     log_ok = log_ok and err_ok
+    log_ok = _bulk_test(app, pump) and log_ok
     # 복구 화면 전환
     app.show_page("fix")
     pump(0.3)

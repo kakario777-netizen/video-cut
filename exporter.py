@@ -128,6 +128,8 @@ def export(path, info, segs, out, mode, settings, progress=None, job=None, crop=
     out = os.path.abspath(out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     part = out[:-4] + ".작업중.mp4" if out.lower().endswith(".mp4") else out + ".작업중.mp4"
+    if _low_space(out):
+        raise RuntimeError(LOW_SPACE)
     wd = work_dir_for(path, out)
     os.makedirs(wd, exist_ok=True)
     try:
@@ -149,7 +151,20 @@ def export(path, info, segs, out, mode, settings, progress=None, job=None, crop=
             pass
         if job.cancelled:
             raise RuntimeError("취소됨")
+        if _low_space(out):
+            raise RuntimeError(LOW_SPACE)
         raise
+
+
+LOW_SPACE = ("출력 폴더가 있는 드라이브의 저장 공간이 부족합니다.\n"
+             "공간을 비운 뒤 다시 내보내면 끝낸 부분부터 이어서 합니다.")
+
+
+def _low_space(out, need=300 * 1024 * 1024):
+    try:
+        return shutil.disk_usage(os.path.dirname(os.path.abspath(out))).free < need
+    except OSError:
+        return False
 
 
 def _concat(list_path, out, info, progress, total, job, audio=None):
@@ -172,12 +187,13 @@ def _copy(path, info, keeps, out, wd, progress, job):
     if progress:
         progress(0.0, "키프레임 위치 확인 중")
     kf = fftools.keyframes(path)
-    snapped, merged = snap_keeps(keeps, kf, info.get("start", 0.0))
+    off = info.get("fmt_start", 0.0)        # 시각이 0부터 시작하지 않는 파일(TS 등)
+    snapped, merged = snap_keeps(keeps, kf, off)
     lst = os.path.join(wd, "copy_list.txt")
     with open(lst, "w", encoding="utf-8") as f:
         f.write("ffconcat version 1.0\n")
         for s, e in snapped:
-            f.write(f"file {_q(os.path.abspath(path))}\ninpoint {s:.3f}\noutpoint {e:.3f}\n")
+            f.write(f"file {_q(os.path.abspath(path))}\ninpoint {s + off:.3f}\noutpoint {e + off:.3f}\n")
     total = sum(e - s for s, e in snapped)
     _concat(lst, out, info, progress, total, job)
     msg = f"무손실로 저장했습니다. ({fftools.fmt_time(info['duration'])} → {fftools.fmt_time(total)})"
@@ -346,7 +362,11 @@ def _encode_with(path, info, keeps, out, wd, settings, progress, job, enc, crop=
         job.wait_if_paused()
         audio = os.path.join(wd, "audio.m4a")
         script = os.path.join(wd, "audio_filter.txt")
-        parts = [f"[0:a:0]atrim=start={a / fps:.6f}:end={b / fps:.6f},asetpts=PTS-STARTPTS[a{i}]"
+        # 소리가 늦게 시작하거나 중간이 비어 있으면 무음으로 채워 화면과 어긋나지 않게
+        nr = len(ranges)
+        head = "[0:a:0]aresample=async=1:first_pts=0" + \
+            (f",asplit={nr}" + "".join(f"[s{i}]" for i in range(nr)) if nr > 1 else "[s0]")
+        parts = [head] + [f"[s{i}]atrim=start={a / fps:.6f}:end={b / fps:.6f},asetpts=PTS-STARTPTS[a{i}]"
                  for i, (a, b) in enumerate(ranges)]
         graph = ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(len(ranges))) + \
             f"concat=n={len(ranges)}:v=0:a=1[aout]"

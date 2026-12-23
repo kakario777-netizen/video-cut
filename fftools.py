@@ -78,7 +78,31 @@ def _ratio(s):
             return 0.0
 
 
+_probe_sem = threading.Semaphore(3)      # 정보 읽기는 한 번에 3개까지만
+_probe_memo = {}
+
+
 def probe(path):
+    """영상 정보 (같은 파일을 연달아 물으면 기억해 둔 값) — 내용은 _probe 참고"""
+    def key():
+        st = os.stat(path)
+        return os.path.abspath(path), st.st_size, st.st_mtime_ns
+    with _probe_sem:
+        try:
+            k = key()
+        except OSError:
+            k = None
+        if k in _probe_memo:
+            return dict(_probe_memo[k])
+        d = _probe(path)
+        if k:
+            if len(_probe_memo) > 1000:
+                _probe_memo.clear()
+            _probe_memo[k] = dict(d)
+        return d
+
+
+def _probe(path):
     """영상 정보: duration, vcodec, width, height, fps, pix_fmt, ten_bit, has_audio, acodec"""
     cmd = [FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path]
     try:
@@ -129,6 +153,7 @@ def probe(path):
         "has_audio": a is not None,
         "acodec": a.get("codec_name", "") if a else "",
         "start": float(v.get("start_time") or 0),
+        "fmt_start": float(d.get("format", {}).get("start_time") or 0),
         "size": int(d.get("format", {}).get("size") or 0),
     }
 
@@ -238,7 +263,9 @@ class Job:
         full = [FFMPEG, "-hide_banner", "-nostdin", "-progress", "pipe:1", "-nostats"] + args
         self.proc = popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                                      creationflags=NOWIN)
-        if self.paused:
+        if self.cancelled:          # 띄우는 순간 취소된 경우
+            self.proc.kill()
+        elif self.paused:
             self._signal(True)
         tail = []
 

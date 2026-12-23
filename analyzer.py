@@ -22,6 +22,7 @@ KINDS = {
     "freeze": "렉·멈춤",
     "wait": "대기 화면",
     "blur": "흐림·가림",
+    "blur2": "흐림 의심",
     "black": "검은 화면",
     "end": "종료 화면",
     "manual": "직접 추가",
@@ -31,6 +32,7 @@ KIND_COLORS = {
     "freeze": "#e06666",
     "wait": "#f6b26b",
     "blur": "#6fa8dc",
+    "blur2": "#9fc5e8",
     "black": "#444444",
     "end": "#674ea7",
     "manual": "#93c47d",
@@ -202,17 +204,44 @@ def analyze(path, info, settings, progress=None, job=None, use_cache=True):
     raise RuntimeError("영상을 읽지 못했습니다.\n" + (last_err or "")[-600:])
 
 
+def clean_temp(max_age=6 * 3600):
+    """갑자기 꺼져서 남은 분석 임시 파일 정리 (지금 쓰는 것은 최근 파일이라 안 건드림)"""
+    import time
+    try:
+        d = cache_dir()
+        for fn in os.listdir(d):
+            p = os.path.join(d, fn)
+            if fn.startswith("_thumbs_") and time.time() - os.path.getmtime(p) > max_age:
+                os.remove(p)
+    except OSError:
+        pass
+
+
 def _run_decode(path, info, fps, mode, progress, job):
     """성공 시 Analysis, 실패 시 오류 문자열"""
-    tiv = thumb_interval(info["duration"])
-    # 분석이 동시에 둘(화면에 띄운 영상 + 뒤에서 미리 분석) 돌 수 있으니 파일 이름을 따로
     import uuid
+    # 분석이 동시에 둘(화면에 띄운 영상 + 뒤에서 미리 분석) 돌 수 있으니 파일 이름을 따로
     thumb_file = os.path.join(cache_dir(), f"_thumbs_{os.getpid()}_{uuid.uuid4().hex[:8]}.raw")
+    try:
+        return _decode(path, info, fps, mode, progress, job, thumb_file)
+    finally:
+        try:
+            os.remove(thumb_file)           # 실패·취소 때도 남기지 않음
+        except OSError:
+            pass
+
+
+def _decode(path, info, fps, mode, progress, job, thumb_file):
+    if job is not None and job.cancelled:   # 정보 읽는 사이에 취소됨 → 아예 시작하지 않음
+        return "취소됨"
+    tiv = thumb_interval(info["duration"])
     cmd = _decode_cmd(path, fps, mode, tiv, thumb_file)
     p = fftools.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                          creationflags=fftools.NOWIN, bufsize=W * H * 8)
     if job is not None:
         job.proc = p
+        if job.cancelled:                   # 막 띄우는 순간 취소된 경우
+            p.kill()
     import threading
     err = []
     th = threading.Thread(target=lambda: err.append(p.stderr.read().decode("utf-8", "replace")), daemon=True)
@@ -249,9 +278,8 @@ def _run_decode(path, info, fps, mode, progress, job):
             if not k:
                 break
             got += k
-        cnt = got // fsz
-        if got:
             last[0] = _time.time()
+        cnt = got // fsz
         if cnt:
             frames = np.frombuffer(bytes(buf[:cnt * fsz]), dtype=np.uint8).reshape(cnt, H, W)
             for lst, arr in zip(parts, _features(frames, prev)):
@@ -284,11 +312,6 @@ def _run_decode(path, info, fps, mode, progress, job):
         thumbs = raw[:k * TW * TH * 3].reshape(k, TH, TW, 3).copy()
     except Exception:
         pass
-    finally:
-        try:
-            os.remove(thumb_file)
-        except OSError:
-            pass
     return Analysis(fps, *cat, mode=mode, thumbs=thumbs, tiv=tiv, lay=lay)
 
 
@@ -341,6 +364,43 @@ def _rolling_median(x, win):
     xp = np.pad(x, (pad, win - 1 - pad), mode="edge")
     v = np.lib.stride_tricks.sliding_window_view(xp, win)
     return np.median(v, axis=1).astype(np.float32)
+
+
+def region_blur(a, ratio=30.0, skip=None, cover=0.5):
+    """영상 부분만 흐려졌는지 (2초 묶음마다 True/False, 프레임 단위로 펼침)
+    흐린 화면 위의 안내창·옆 채팅 글자는 또렷해서 화면 전체 선명도로는 못 찾음 →
+    평소 윤곽이 있고 움직이던 줄·칸 가운데 윤곽이 사라진 비율로 판단"""
+    n = len(a)
+    out = np.zeros(n, bool)
+    lay = a.lay or {}
+    if not all(k in lay for k in ("ra", "ca", "re", "ce")) or len(lay["re"]) < 5:
+        return out
+    nw = len(lay["re"])
+    win = max(1, int(round(LAY_WIN * a.fps)))
+    ok = np.ones(nw, bool)
+    if skip is not None:                        # 검은 화면·멈춤 구간은 '평소' 계산에서 뺌
+        ok = np.array([not skip[w * win:(w + 1) * win].mean() > 0.5 for w in range(nw)])
+    if ok.sum() < 5:
+        return out
+    hit = np.zeros(nw, bool)
+    for ek, ak in (("re", "ra"), ("ce", "ca")):
+        e = lay[ek].astype(np.float32)
+        ref = np.median(e[ok], axis=0)
+        act = np.median(lay[ak][ok], axis=0)[:e.shape[1]]
+        live = (ref >= 3) & (act >= 8)          # 평소 윤곽이 있고 움직이는 줄 = 영상이 지나가는 줄
+        if live.mean() < 0.15:
+            continue
+        el, rl = e[:, live], ref[live]
+        # 같은 줄에 늘 있는 채팅·메뉴 글자는 남으므로, 평소 흔들리는 폭보다 뚜렷하게 줄었는지도 봄
+        mad = np.median(np.abs(el[ok] - rl), axis=0)
+        gone = (el < np.maximum(rl * ratio / 100.0, 1.0)) | (rl - el >= np.maximum(3.0, 3.0 * mad))
+        hit |= gone.mean(axis=1) >= cover
+    hit &= ok
+    for w in np.where(hit)[0]:
+        out[w * win:(w + 1) * win] = True
+    if hit[-1]:
+        out[nw * win:] = True
+    return out
 
 
 def detect(a, duration, s):
@@ -400,7 +460,23 @@ def detect(a, duration, s):
             segs[0]["kind"] = "start"
         if segs[-1]["end"] >= duration - 0.01 and segs[-1]["kind"] in ("black", "freeze", "wait"):
             segs[-1]["kind"] = "end"
+    # 안내창·채팅이 또렷한 흐림 화면: 확실하지 않으니 표시만 하고 기본은 '살림' (직접 자르기를 눌러야 잘림)
+    if s.get("blur_on", True):
+        sus = region_blur(a, float(s["blur_ratio"]), black | frozen)
+        win = int(round(LAY_WIN * fps))
+        for (_, j1), (i2, _) in zip(_runs(sus), _runs(sus)[1:]):
+            if i2 - j1 - 1 <= win:
+                sus[j1 + 1:i2] = True
+        sus &= label == 0
+        for i, j in _runs(sus):
+            if (j - i + 1) / fps >= SUSPECT_MIN:
+                segs.append({"start": round(i / fps, 2), "end": round(min(duration, (j + 1) / fps), 2),
+                             "kind": "blur2", "cut": False, "auto": True})
+        segs.sort(key=lambda g: g["start"])
     return segs
+
+
+SUSPECT_MIN = 8.0          # '흐림 의심' 최소 길이(초)
 
 
 def keep_ranges(segs, duration, min_keep=0.3):
