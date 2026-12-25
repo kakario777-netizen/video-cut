@@ -528,6 +528,52 @@ def add_tickets(segs, a, duration):
         segs.append({"start": st, "end": en, "kind": "ticket", "cut": sure, "auto": True})
         n += 1
     segs.sort(key=lambda g: g["start"])
+    join_tickets(segs, a.tiv)
+    return n
+
+
+TICKET_JOIN = 10.0         # 티켓방 조각 사이가 이보다 짧으면 한 화면으로 봄(초)
+
+
+def join_tickets(segs, tiv=2.0):
+    """초대 화면이 떠 있는 동안 버튼이 잠깐 안 보이면(불러오는 중·가려짐) 티켓방이 여러 조각으로 나뉨 → 하나로 이음.
+    직접 고친 구간이나 살려 둔 구간이 사이에 있으면 잇지 않음. 이은 횟수를 돌려줌"""
+    lim = max(TICKET_JOIN, 5 * tiv)
+
+    def mine(g):
+        return g.get("kind") == "ticket" and g.get("cut") and g.get("auto", True)
+    n = 0
+    prev = None
+    for g in sorted((g for g in segs if mine(g)), key=lambda g: g["start"]):
+        if prev is not None and g["start"] - prev["end"] <= lim and not any(
+                x["end"] > prev["end"] and x["start"] < g["start"] and x is not prev and x is not g
+                and (not x.get("auto", True) or (not x.get("cut") and x.get("kind") != "blur2")) for x in segs):
+            prev["end"] = max(prev["end"], g["end"])
+            segs[:] = [x for x in segs if x is not g]
+            n += 1
+        else:
+            prev = g
+    # 티켓방에 덮인 자동 구간은 지우고, '흐림 의심'은 겹친 만큼만 줄임
+    for t in [g for g in segs if mine(g)]:
+        out = []
+        for x in segs:
+            if x is t or not x.get("auto", True) or x["end"] <= t["start"] or x["start"] >= t["end"]:
+                out.append(x)
+            elif x["start"] >= t["start"] and x["end"] <= t["end"]:
+                continue
+            elif x.get("kind") == "blur2" and not x.get("cut"):
+                if t["end"] - x["start"] > 0 and x["end"] > t["end"]:
+                    if x["start"] < t["start"] - 1:
+                        out.append({**x, "end": t["start"]})
+                    x["start"] = t["end"]
+                else:
+                    x["end"] = t["start"]
+                if x["end"] - x["start"] >= 1:
+                    out.append(x)
+            else:
+                out.append(x)
+        segs[:] = out
+    segs.sort(key=lambda g: g["start"])
     return n
 
 

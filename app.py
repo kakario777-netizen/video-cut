@@ -163,12 +163,14 @@ def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=N
     restored, added = segs is not None, 0
     if restored and not upgrade:
         return segs, True, 0
-    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"))
+    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"), (".tj", "ticket_on"))
             if settings.get(on, True) and not (restored and os.path.isfile(sf + k))]
     if not restored:
         segs = analyzer.detect(a, duration, settings)
     elif ".tk" in todo:
         added += analyzer.add_tickets(segs, a, duration)
+    if restored and ".tj" in todo and ".tk" not in todo:      # 1.0.28 에서 조각난 티켓방 잇기
+        added += analyzer.join_tickets(segs, a.tiv)
     if ".sh" in todo:
         added += shade.add(segs, shade_runs(path, a, info, settings, job, progress))
     try:
@@ -1493,7 +1495,7 @@ class App:
         if self.segs:
             self.select(0)
         nsus = sum(1 for g in self.segs if g.get("kind") == "blur2" and not g.get("cut"))
-        msg = (f"이전에 확인하던 내용에 티켓방·알림창 가림 {restored}곳을 새로 찾아 더했습니다. 타임라인에서 확인하세요."
+        msg = (f"이전에 확인하던 내용에서 티켓방·알림창 가림 {restored}곳을 새로 더하거나 이었습니다. 타임라인에서 확인하세요."
                if restored is not True and restored else
                "이전에 확인하던 내용을 불러왔습니다. (새로 찾으려면 '다시 찾기')") if restored else \
             f"분석 완료 — 잘라낼 구간 {sum(1 for g in self.segs if g.get('cut'))}개" + (
@@ -3227,6 +3229,21 @@ def _ticket_test():
     return ok
 
 
+def _join_test():
+    """조각난 티켓방 잇기: 가까운 조각만, 직접 고친 구간은 그대로"""
+    def T(st, en, **k):
+        return {"start": st, "end": en, "kind": "ticket", "cut": True, "auto": True, **k}
+    sus = {"start": 98.0, "end": 112.0, "kind": "blur2", "cut": False, "auto": True}
+    keep = {"start": 303.0, "end": 305.0, "kind": "manual", "cut": False, "auto": False}
+    segs = [sus, T(100, 108), T(109, 120), T(123, 150), T(200, 210), T(290, 302), keep, T(306, 320)]
+    n = analyzer.join_tickets(segs)
+    got = [(g["kind"], g["start"], g["end"]) for g in segs]
+    ok = n == 2 and got == [("blur2", 98.0, 100), ("ticket", 100, 150), ("ticket", 200, 210), ("ticket", 290, 302),
+                            ("manual", 303.0, 305.0), ("ticket", 306, 320)] and analyzer.join_tickets(segs) == 0
+    print("ticket join", "ok" if ok else f"FAIL {n} {got}", flush=True)
+    return ok
+
+
 def _shade_test():
     """알림창: 그려 만든 빠른 설정 화면을 덮은 영상에서 구간이 맞는지, 저장본에 한 번만 더해지는지"""
     import tempfile
@@ -3590,6 +3607,7 @@ def _ui_test(app, root):
     log_ok = _bulk_test(app, pump) and log_ok
     log_ok = _ticket_test() and log_ok
     log_ok = _shade_test() and log_ok
+    log_ok = _join_test() and log_ok
     # 복구 화면 전환
     app.show_page("fix")
     pump(0.3)
