@@ -145,7 +145,7 @@ def _found_runs(path, a, name, find, job, only_saved, what):
     return runs
 
 
-SHADE_FILE, TICKET_FILE = ".shade.json", ".ticket.json"
+SHADE_FILE, TICKET_FILE = ".shade2.json", ".ticket.json"
 
 
 def shade_runs(path, a, info, settings, job=None, progress=None, only_saved=False):
@@ -179,9 +179,12 @@ def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=N
         except Exception:
             segs = None
     restored, added, tidy = segs is not None, 0, False
-    if restored and not upgrade:
+    # 1.0.28~1.0.31 은 알림창을 잘못 찾아 멀쩡한 장면을 잘랐음 → 내보내다 멈춘 영상이라도 바로잡음
+    wrong = [g for g in segs if g.get("kind") == "shade" and g.get("auto", True)] if restored and not os.path.isfile(
+        sf + ".s2") else []
+    if restored and not upgrade and not wrong:
         return segs, True, 0
-    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"), (".t4", "ticket_on"))
+    todo = [k for k, on in ((".tk", "ticket_on"), (".s2", "shade_on"), (".t4", "ticket_on"))
             if settings.get(on, True) and not (restored and os.path.isfile(sf + k))]
     if ".tk" in todo or ".t4" in todo or not restored:
         times = ticket_times(path, a, info, settings, job, progress)
@@ -197,8 +200,25 @@ def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=N
             added += analyzer.add_tickets(segs, a, duration, times)
         else:                                   # 조각나거나 시작·끝이 어긋난 티켓방 맞추기
             added += analyzer.mend_tickets(segs, a, duration, times)
-    if ".sh" in todo:
-        added += shade.add(segs, shade_runs(path, a, info, settings, job, progress))
+    if wrong:
+        segs = [g for g in segs if not any(g is w for w in wrong)]
+        # 그 자리에 있다가 지워졌던 멈춤·흐림 구간은 되살림
+        for g in analyzer.detect(a, duration, dict(settings, ticket_on=False)):
+            if any(g["start"] >= w["start"] - 0.7 and g["end"] <= w["end"] + 0.7 for w in wrong) and not any(
+                    x["start"] < g["end"] and x["end"] > g["start"] for x in segs):
+                segs.append(g)
+        segs.sort(key=lambda g: g["start"])
+        added += len(wrong)
+        tidy = True
+    if ".s2" in todo:
+        runs = shade_runs(path, a, info, settings, job, progress)
+        if restored and os.path.isfile(sf + ".sh"):     # 전에 찾았던 자리만 (사용자가 지운 곳은 다시 안 만듦)
+            runs = [r for r in runs if any(w["start"] < r[1] and w["end"] > r[0] for w in wrong)]
+            shade.add(segs, runs)
+        else:
+            added += shade.add(segs, runs)
+    if wrong and ".s2" not in todo:
+        todo.append(".s2")
     try:
         if added or tidy or not restored:
             with open(sf + ".tmp", "w", encoding="utf-8") as f:
@@ -1521,7 +1541,7 @@ class App:
         if self.segs:
             self.select(0)
         nsus = sum(1 for g in self.segs if g.get("kind") == "blur2" and not g.get("cut"))
-        msg = (f"이전에 확인하던 내용에서 티켓방·알림창 가림 {restored}곳을 새로 더하거나 맞췄습니다. 타임라인에서 확인하세요."
+        msg = (f"이전에 확인하던 내용에서 티켓방·알림창 가림 {restored}곳을 새로 더하거나 바로잡았습니다. 타임라인에서 확인하세요."
                if restored is not True and restored else
                "이전에 확인하던 내용을 불러왔습니다. (새로 찾으려면 '다시 찾기')") if restored else \
             f"분석 완료 — 잘라낼 구간 {sum(1 for g in self.segs if g.get('cut'))}개" + (
@@ -3329,7 +3349,15 @@ def _shade_test():
         with open(sf, "w", encoding="utf-8") as f:
             json.dump([mine], f)
         s2, _, n2 = load_or_detect(p, a, info, {})
-        up = n1 == 1 and mine in s1 and s1[1]["kind"] == "shade" and n2 == 0 and s2 == [mine]
+        # 예전 버전이 잘못 자른 알림창 구간은 지우고 진짜만 남김 (내보내다 멈춘 영상도)
+        os.replace(sf + ".s2", sf + ".sh")
+        old = [{"start": x, "end": x + 2.0, "kind": "shade", "cut": True, "auto": True} for x in (9.0, 14.0, 25.0, 30.0)]
+        with open(sf, "w", encoding="utf-8") as f:
+            json.dump([mine] + old, f)
+        s5, _, _ = load_or_detect(p, a, info, {}, upgrade=False)
+        fix = [g for g in s5 if g["kind"] == "shade"]
+        fixed = mine in s5 and len(fix) == 1 and abs(fix[0]["start"] - 12) <= 0.6 and abs(fix[0]["end"] - 18) <= 0.8
+        up = n1 == 1 and mine in s1 and s1[1]["kind"] == "shade" and n2 == 0 and s2 == [mine] and fixed
         print("shade", name, got, "ok" if good else "FAIL", "upgrade", "ok" if up else "FAIL", flush=True)
         ok = ok and good and up
     return ok

@@ -1,5 +1,5 @@
 """알림창(빠른 설정) 내린 장면 찾기 — 와이파이·블루투스 같은 동그란 버튼이 같은 간격으로 한 줄에 늘어선 모양으로 판단.
-버튼 색(테마)·알림 내용·화면 비율은 매번 다르므로 쓰지 않음"""
+바로 아래 밝기 조절 막대까지 있어야 인정함. 버튼 색(테마)·알림 내용·화면 비율은 매번 다르므로 쓰지 않음"""
 import numpy as np
 from PIL import Image
 
@@ -11,6 +11,33 @@ def view_width(W, H):
     return BASE_W if W < H * 1.4 else 800
 
 
+def _slider_below(pk, gx, gy, yy, x0, x1, d):
+    """버튼 줄 바로 아래에, 첫 버튼 왼쪽 끝부터 마지막 버튼 오른쪽 끝까지 딱 맞는 밝기 조절 막대가 있는지.
+    동그란 아이콘 줄이나 일반 장면의 무늬는 여기서 걸러짐"""
+    h, w = gx.shape
+    e = max(4, int(d * 0.6))
+    xs = slice(x0 + e, x1 - e)
+    if x1 - x0 < 4 * e:
+        return False
+    cov = (gy[:, xs] >= 5).mean(axis=1)                 # 가로로 길게 이어진 경계
+    cov[1:-1] = np.maximum(cov[1:-1], np.maximum(cov[:-2], cov[2:]))
+    for t in range(int(yy + d * 0.6), min(h - 4, int(yy + d * 1.4) + 1)):
+        if cov[t] < 0.8:
+            continue
+        for b in range(int(t + d * 0.7), min(h - 2, int(t + d * 1.35) + 1)):
+            if cov[b] < 0.8:
+                continue
+            m = (t + b) // 2
+            left = pk[m, max(0, x0 - 3):x0 + 4].max()
+            right = pk[m, x1 - 3:min(w, x1 + 4)].max()
+            inside = (gx[m, xs] <= 5).mean()
+            # 버튼 줄과 막대 사이는 흐린 배경
+            g = int((yy + d / 2 + t) / 2)
+            if left >= 6 and right >= 6 and inside >= 0.75 and (gx[g, xs] <= 6).mean() >= 0.85:
+                return True
+    return False
+
+
 def is_shade(im):
     """장면 한 장(PIL)에 빠른 설정 버튼 줄이 보이는지 → 점수(0이면 아님)"""
     W0, H0 = im.size
@@ -20,6 +47,8 @@ def is_shade(im):
     a = np.asarray(im.convert("RGB").resize((w, h), Image.BILINEAR), np.float32)
     gx = np.zeros((h, w), np.float32)
     gx[:, 1:-1] = np.abs(a[:, 2:] - a[:, :-2]).max(axis=2)          # 가로 방향 밝기·색 변화
+    gy = np.zeros((h, w), np.float32)
+    gy[1:-1] = np.abs(a[2:] - a[:-2]).max(axis=2)
     # 좌우로 한 칸 어긋나도 잡히게
     pk = gx.copy()
     pk[:, 1:] = np.maximum(pk[:, 1:], gx[:, :-1])
@@ -81,8 +110,10 @@ def is_shade(im):
             for t in (np.rint(yy - r * .7).astype(int), np.rint(yy + r * .7).astype(int)):
                 q += (np.minimum(pk[t, ql], pk[t, qr]) >= 6).mean(axis=1) / 2
             ok = (np.median(ed, axis=1) <= 5) & ((ed > 9).mean(axis=1) <= 0.25) & (q >= 0.7)
-            if ok.any():
-                best = max(best, float((sc[ok] * q[ok]).max()) * n)
+            for o in np.where(ok)[0][np.argsort(-(sc[ok] * q[ok]))][:12]:
+                if _slider_below(pk, gx, gy, int(y[yi[o]]), int(L[ci[o], 0]), int(R[ci[o], -1]), d):
+                    best = max(best, float(sc[o] * q[o]) * n)
+                    break
         if best:
             break
     return best
@@ -144,6 +175,9 @@ def find(path, info, a, job=None, progress=None):
             continue
         hit = next((t for t in (t0, t0 + 0.6) if t < dur and look(t)), None)
         if hit is None:
+            continue
+        # 내리기 직전에는 없어야 함 (늘 떠 있는 화면 요소 제외)
+        if i > fps and look(max(0.0, (i - 1) / fps - 0.6)) and look(max(0.0, (i - 1) / fps - 1.4)):
             continue
         # 뒤로: 1초씩 넓히다가 안 보이면 0.2초 단위로 좁힘
         lo, step = hit, 1.0
