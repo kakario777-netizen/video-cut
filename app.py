@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageTk
 
 import analyzer
+import shade
 import exporter
 import fftools
 import player as playmod
@@ -116,6 +117,70 @@ def save_settings(s):
 
 def segs_file(path, fps):
     return analyzer.cache_path(path, fps)[:-4] + ".segs.json"
+
+
+def shade_runs(path, a, info, settings, job=None, progress=None, only_saved=False):
+    """알림창을 내린 구간 [(시작, 끝)]. 영상마다 한 번만 찾고 결과를 저장해 둠"""
+    if not settings.get("shade_on", True):
+        return []
+    fn = analyzer.cache_path(path, int(a.fps))[:-4] + ".shade.json"
+    try:
+        with open(fn, encoding="utf-8") as f:
+            return [(float(x), float(y)) for x, y in json.load(f)]
+    except (OSError, ValueError, TypeError):
+        pass
+    if only_saved:
+        return []
+    try:
+        runs = shade.find(path, info, a, job=job, progress=progress)
+    except Exception as e:
+        if job is not None and job.cancelled:
+            raise
+        errlog.write("알림창 가림 찾기", str(e) or type(e).__name__, path=path, exc=e)
+        return []
+    try:
+        with open(fn + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(runs, f)
+        os.replace(fn + ".tmp", fn)
+    except OSError:
+        pass
+    return runs
+
+
+def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=None, progress=None):
+    """저장된 구간을 읽거나 새로 찾음 → (구간, 저장본이었는지, 새로 더한 수)
+    예전 버전에서 확인한 영상은 고친 내용을 그대로 두고 새로 생긴 기능(티켓방·알림창)만 한 번 더해 줌
+    (지운 뒤 다시 생기지 않게 표시 파일을 남김)"""
+    duration = info["duration"]
+    sf = segs_file(path, int(a.fps))
+    segs = None
+    if keep_saved and os.path.isfile(sf):
+        try:
+            with open(sf, encoding="utf-8") as f:
+                segs = json.load(f)
+        except Exception:
+            segs = None
+    restored, added = segs is not None, 0
+    if restored and not upgrade:
+        return segs, True, 0
+    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"))
+            if settings.get(on, True) and not (restored and os.path.isfile(sf + k))]
+    if not restored:
+        segs = analyzer.detect(a, duration, settings)
+    elif ".tk" in todo:
+        added += analyzer.add_tickets(segs, a, duration)
+    if ".sh" in todo:
+        added += shade.add(segs, shade_runs(path, a, info, settings, job, progress))
+    try:
+        if added or not restored:
+            with open(sf + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(segs, f, ensure_ascii=False)
+            os.replace(sf + ".tmp", sf)
+        for k in todo:
+            open(sf + k, "w").close()
+    except OSError:
+        pass
+    return segs, restored, added
 
 
 def hex_rgb(h):
@@ -474,7 +539,7 @@ class App:
         btn(tb, "크롭 모두 끄기", self.crop_all_off).pack(side="left", padx=2)
         lg = ttk.Frame(tb, style="Panel.TFrame")
         lg.pack(side="right")
-        for k in ("start", "freeze", "wait", "blur", "black", "end", "manual"):
+        for k in ("start", "freeze", "wait", "blur", "ticket", "shade", "black", "end", "manual"):
             tk.Label(lg, text="", bg=analyzer.KIND_COLORS[k], width=2, height=1, bd=0).pack(side="left", padx=(8, 3))
             ttk.Label(lg, text=analyzer.KINDS[k], style="Sub.TLabel").pack(side="left")
 
@@ -1308,22 +1373,13 @@ class App:
                 self.post("probed", path, info)
             a = analyzer.analyze(path, info, dict(self.s), progress=lambda r, msg: self.post("aprog", path, r, msg),
                                  job=job, use_cache=use_cache)
-            segs, restored = None, False
-            sf = segs_file(path, int(a.fps))
-            if keep_saved and os.path.isfile(sf):
-                try:
-                    with open(sf, encoding="utf-8") as f:
-                        segs = json.load(f)
-                    restored = True
-                except Exception:
-                    segs = None
-            if segs is None:
-                segs = analyzer.detect(a, info["duration"], self.s)
-                try:
-                    with open(sf, "w", encoding="utf-8") as f:
-                        json.dump(segs, f, ensure_ascii=False)
-                except Exception:
-                    pass
+            it = self._item(path)
+            # 내보내다 멈춘 영상은 구간이 바뀌면 처음부터 다시 해야 하므로 그대로 둠
+            segs, restored, added = load_or_detect(path, a, info, self.s, keep_saved,
+                                                   upgrade=not (it and it["state"] == "paused"), job=job,
+                                                   progress=lambda r, msg: self.post("aprog", path, r, msg))
+            if restored and added:
+                restored = added
             self.post("analyzed", path, info, a, segs, restored)
         except Exception as e:
             if not job.cancelled:
@@ -1437,7 +1493,9 @@ class App:
         if self.segs:
             self.select(0)
         nsus = sum(1 for g in self.segs if g.get("kind") == "blur2" and not g.get("cut"))
-        msg = "이전에 확인하던 내용을 불러왔습니다. (새로 찾으려면 '다시 찾기')" if restored else \
+        msg = (f"이전에 확인하던 내용에 티켓방·알림창 가림 {restored}곳을 새로 찾아 더했습니다. 타임라인에서 확인하세요."
+               if restored is not True and restored else
+               "이전에 확인하던 내용을 불러왔습니다. (새로 찾으려면 '다시 찾기')") if restored else \
             f"분석 완료 — 잘라낼 구간 {sum(1 for g in self.segs if g.get('cut'))}개" + (
                 f", 흐림 의심 {nsus}개(확인 후 X 키로 자르기)" if nsus else "") + ". 타임라인에서 확인하고 경계를 끌어 조절하세요."
         self.status(msg)
@@ -1448,10 +1506,13 @@ class App:
         if any(not s.get("auto", True) for s in self.segs) or any(bool(s.get("cut")) == (s.get("kind") == "blur2") for s in self.segs):
             if not messagebox.askyesno(APP_NAME, "직접 고친 내용이 사라지고 설정 기준으로 다시 찾습니다. 계속할까요?"):
                 return
-        if int(self.analysis.fps) != int(self.s.get("analysis_fps", 5)):
+        no_shade = self.s.get("shade_on", True) and not os.path.isfile(
+            analyzer.cache_path(self.path, int(self.analysis.fps))[:-4] + ".shade.json")
+        if int(self.analysis.fps) != int(self.s.get("analysis_fps", 5)) or no_shade:    # 뒤에서 찾아야 하는 경우
             self.switch_to(self.path, use_cache=True, keep_saved=False)
             return
         self.segs = analyzer.detect(self.analysis, self.info["duration"], self.s)
+        shade.add(self.segs, shade_runs(self.path, self.analysis, self.info, self.s, only_saved=True))
         self.sel = None
         self._save_state()
         self.refresh()
@@ -2482,14 +2543,9 @@ class App:
                 self.post("item", path, {"state": "exporting", "out": out})
                 info = fftools.probe(path)
                 a = analyzer.analyze(path, info, settings, progress=lambda r, m: prog(r, m, part=(0.0, 0.3)), job=job)
-                sf = segs_file(path, int(a.fps))
-                if os.path.isfile(sf):
-                    with open(sf, encoding="utf-8") as f:
-                        segs = json.load(f)
-                else:
-                    segs = analyzer.detect(a, info["duration"], settings)
-                    with open(sf, "w", encoding="utf-8") as f:
-                        json.dump(segs, f, ensure_ascii=False)
+                segs, _, _ = load_or_detect(path, a, info, settings,
+                                            upgrade=exporter.encode_progress(path, out) <= 0, job=job,
+                                            progress=lambda r, m: prog(r, m, part=(0.0, 0.3)))
                 crop = None
                 if settings.get("auto_crop", True):
                     plan = layout.get(path, info, a, job)
@@ -2693,6 +2749,12 @@ class SettingsDialog(tk.Toplevel):
         ttk.Checkbutton(f, text="흐림·가림 화면도 찾기", variable=self.blur_on).grid(row=r, column=0, sticky="w",
                                                                               pady=(6, 0))
         r += 1
+        self.ticket_on = tk.BooleanVar(value=bool(app.s.get("ticket_on", True)))
+        ttk.Checkbutton(f, text="티켓방 초대 화면 찾아 자르기", variable=self.ticket_on).grid(row=r, column=0, sticky="w")
+        r += 1
+        self.shade_on = tk.BooleanVar(value=bool(app.s.get("shade_on", True)))
+        ttk.Checkbutton(f, text="알림창 내린 장면 찾아 자르기", variable=self.shade_on).grid(row=r, column=0, sticky="w")
+        r += 1
         ttk.Label(f, text="그래픽카드", style="Head.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
                                                              pady=(14, 0))
         r += 1
@@ -2748,6 +2810,8 @@ class SettingsDialog(tk.Toplevel):
         for key, (v, _, _) in self.vars.items():
             v.set(str(analyzer.DEFAULTS[key]))
         self.blur_on.set(True)
+        self.ticket_on.set(True)
+        self.shade_on.set(True)
         self.gpu.set(True)
         self.enc.set("자동 선택")
 
@@ -2762,6 +2826,8 @@ class SettingsDialog(tk.Toplevel):
             x = min(max(x, lo), hi)
             s[key] = int(x) if key in ("analysis_fps", "black_luma", "blur_ratio") else x
         s["blur_on"] = self.blur_on.get()
+        s["ticket_on"] = self.ticket_on.get()
+        s["shade_on"] = self.shade_on.get()
         s["use_gpu"] = self.gpu.get()
         s["encoder"] = next((k for k, n in self.enc_names if n == self.enc.get()), "auto")
         pos_changed = self.qpos.get() != s.get("queue_pos", "top")
@@ -3111,6 +3177,104 @@ class UpdateDialog(tk.Toplevel):
             self.after(100, self._poll)
 
 
+def _ticket_test():
+    """티켓방: 화면 배치별 탐지, 비슷한 주황 물건 제외, 예전에 고친 영상에 한 번만 더해지는지"""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="videocut_ticket_")
+    ok = True
+    #   이름, 화면 크기, 영상 영역(x,y,w,h), 초대 화면이 나오는지
+    cases = (("land", 1110, 540, (0, 0, 1110, 540), True), ("side", 1110, 540, (60, 40, 760, 400), True),
+             ("tall", 540, 1320, (0, 80, 540, 432), True), ("decoy", 1110, 540, (0, 0, 1110, 540), False))
+    for name, W, H, (x, y, w, h), real in cases:
+        p = os.path.join(d, name + ".mp4")
+        on = "enable='between(t,20,33.9)'"
+        bx, by, bw, bh = int(w * .34), int(h * .75), int(w * .32), int(h * .12)
+        if real:
+            card = (f",gblur=sigma=30:{on},eq=brightness=-0.25:contrast=0.5:{on},"
+                    f"drawbox=x={int(w * .31)}:y={int(h * .35)}:w={int(w * .38)}:h={int(h * .19)}:c=0xffb900:"
+                    f"t={max(2, h // 180)}:{on},drawbox=x={bx}:y={by}:w={bw}:h={bh}:c=0xffb900:t=fill:{on},"
+                    f"drawbox=x={bx + bw // 5}:y={by + bh // 3}:w={bw * 3 // 5}:h={bh // 3}:c=0x5a4000:t=fill:{on}")
+        else:               # 늘 떠 있는 주황 버튼
+            card = f",drawbox=x={bx}:y={by}:w={bw}:h={bh}:c=0xffb900:t=fill"
+        g = (f"color=c=0x1c1c1c:s={W}x{H}:r=10:d=60[bg];mandelbrot=s={w // 2 * 2}x{h // 2 * 2}:r=10:end_scale=0.02,"
+             f"trim=duration=60,hue=s=0.3{card}[v];[bg][v]overlay={x}:{y}:shortest=1[o]")
+        rc, _, err = fftools.run([fftools.FFMPEG, "-y", "-v", "error", "-nostdin", "-filter_complex", g, "-map", "[o]",
+                                  "-c:v", "libx264", "-preset", "ultrafast", "-g", "20", "-pix_fmt", "yuv420p", p],
+                                 timeout=300)
+        if rc:
+            print("ticket sample FAIL", err[-300:], flush=True)
+            return False
+        info = fftools.probe(p)
+        a = analyzer.analyze(p, info, dict(analyzer.DEFAULTS))
+        got = []            # 흐림 규칙으로 이미 잘린 것과 상관없이 티켓 탐지만 봄
+        analyzer.add_tickets(got, a, info["duration"])
+        good = (len(got) == 1 and got[0]["cut"] and abs(got[0]["start"] - 20) <= 0.7 and abs(got[0]["end"] - 34) <= 0.7
+                ) if real else not got
+        print("ticket", name, [(g["start"], g["end"], g["cut"]) for g in got], "ok" if good else "FAIL", flush=True)
+        ok = ok and good
+        if name == "land":
+            mine = {"start": 3.0, "end": 6.0, "kind": "manual", "cut": True, "auto": False}
+            with open(segs_file(p, int(a.fps)), "w", encoding="utf-8") as f:
+                json.dump([mine], f)
+            s1, r1, n1 = load_or_detect(p, a, info, {})
+            s2 = [g for g in s1 if g["kind"] != "ticket"]           # 사용자가 지운 경우 다시 생기면 안 됨
+            with open(segs_file(p, int(a.fps)), "w", encoding="utf-8") as f:
+                json.dump(s2, f)
+            s3, _, n3 = load_or_detect(p, a, info, {})
+            up = r1 and n1 == 1 and mine in s1 and n3 == 0 and s3 == [mine]
+            print("ticket upgrade", "ok" if up else "FAIL", flush=True)
+            ok = ok and up
+    return ok
+
+
+def _shade_test():
+    """알림창: 그려 만든 빠른 설정 화면을 덮은 영상에서 구간이 맞는지, 저장본에 한 번만 더해지는지"""
+    import tempfile
+    from PIL import ImageDraw
+    d = tempfile.mkdtemp(prefix="videocut_shade_")
+    ok = True
+    for name, W, H, pw in (("fold", 1080, 1298, 1080), ("land", 1920, 934, 1086)):
+        k = pw / 885
+        ph = min(H, int(761 * k))
+        im = Image.new("RGB", (pw * 2, ph * 2), (92, 88, 90))
+        dr = ImageDraw.Draw(im)
+        z = 2 * k
+        for i, x in enumerate((152, 267, 382, 498, 613, 729)):
+            dr.ellipse([(x - 25) * z, 64 * z, (x + 25) * z, 114 * z], fill=(70, 195, 175) if i in (0, 1, 4) else (70, 66, 68))
+            dr.rectangle([(x - 8) * z, 80 * z, (x + 8) * z, 98 * z], fill="white")
+        dr.rounded_rectangle([127 * z, 131 * z, 755 * z, 180 * z], 24 * z, fill=(130, 126, 128))
+        dr.rounded_rectangle([127 * z, 320 * z, 755 * z, 502 * z], 30 * z, fill=(110, 30, 38))
+        dr.rounded_rectangle([127 * z, 544 * z, 755 * z, 630 * z], 40 * z, fill=(238, 238, 238))
+        png = os.path.join(d, name + ".png")
+        im.resize((pw, ph), Image.LANCZOS).save(png)
+        p = os.path.join(d, name + ".mp4")
+        on = "enable='between(t,12,17.9)'"
+        g = (f"testsrc2=s={W}x{H}:r=10:d=40,gblur=sigma=25:{on}[v];"
+             f"[v][0:v]overlay=(W-w)/2:'min(0,(t-12)/0.4*h-h)':{on}[o]")
+        rc, _, err = fftools.run([fftools.FFMPEG, "-y", "-v", "error", "-nostdin", "-i", png, "-filter_complex", g,
+                                  "-map", "[o]", "-t", "40", "-c:v", "libx264", "-preset", "ultrafast", "-g", "20",
+                                  "-pix_fmt", "yuv420p", p], timeout=300)
+        if rc:
+            print("shade sample FAIL", err[-300:], flush=True)
+            return False
+        info = fftools.probe(p)
+        a = analyzer.analyze(p, info, dict(analyzer.DEFAULTS))
+        got = shade_runs(p, a, info, {})
+        good = len(got) == 1 and abs(got[0][0] - 12) <= 0.6 and abs(got[0][1] - 18) <= 0.8
+        mine = {"start": 3.0, "end": 6.0, "kind": "manual", "cut": True, "auto": False}
+        sf = segs_file(p, int(a.fps))
+        with open(sf, "w", encoding="utf-8") as f:
+            json.dump([mine], f)
+        s1, _, n1 = load_or_detect(p, a, info, {})
+        with open(sf, "w", encoding="utf-8") as f:
+            json.dump([mine], f)
+        s2, _, n2 = load_or_detect(p, a, info, {})
+        up = n1 == 1 and mine in s1 and s1[1]["kind"] == "shade" and n2 == 0 and s2 == [mine]
+        print("shade", name, got, "ok" if good else "FAIL", "upgrade", "ok" if up else "FAIL", flush=True)
+        ok = ok and good and up
+    return ok
+
+
 def _bulk_test(app, pump):
     """많은 영상 한꺼번에 추가·빠른 이동·'이 영상만' 내보내기·드라이브 빠짐 점검"""
     import shutil
@@ -3424,6 +3588,8 @@ def _ui_test(app, root):
     print("errlog:", badge, err_ok, flush=True)
     log_ok = log_ok and err_ok
     log_ok = _bulk_test(app, pump) and log_ok
+    log_ok = _ticket_test() and log_ok
+    log_ok = _shade_test() and log_ok
     # 복구 화면 전환
     app.show_page("fix")
     pump(0.3)

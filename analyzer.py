@@ -23,6 +23,8 @@ KINDS = {
     "wait": "대기 화면",
     "blur": "흐림·가림",
     "blur2": "흐림 의심",
+    "ticket": "티켓방",
+    "shade": "알림창 가림",
     "black": "검은 화면",
     "end": "종료 화면",
     "manual": "직접 추가",
@@ -33,6 +35,8 @@ KIND_COLORS = {
     "wait": "#f6b26b",
     "blur": "#6fa8dc",
     "blur2": "#9fc5e8",
+    "ticket": "#ffb900",
+    "shade": "#4dd0b1",
     "black": "#444444",
     "end": "#674ea7",
     "manual": "#93c47d",
@@ -49,6 +53,8 @@ DEFAULTS = {
     "blur_on": True,
     "blur_ratio": 30,        # 평소 선명도의 이 % 미만이면 흐림
     "blur_min": 2.0,         # 흐림 최소 길이(초)
+    "ticket_on": True,       # 티켓 쇼 초대 화면 찾기
+    "shade_on": True,        # 알림창(빠른 설정) 내린 장면 찾기
     "merge_gap": 0.8,        # 잘릴 구간 사이가 이보다 짧으면 이어 붙임(초)
 }
 
@@ -403,6 +409,128 @@ def region_blur(a, ratio=30.0, skip=None, cover=0.5):
     return out
 
 
+def _ticket_box(th):
+    """썸네일 한 장에서 티켓 구입 버튼(주황 알약 모양) 찾기 → (위, 아래, 왼쪽, 오른쪽, 테두리 있음) 또는 None
+    크기·위치는 화면마다 다르므로 색과 모양, 그 위의 주황 테두리 상자로만 판단"""
+    t = th.astype(np.int16)
+    r, g, b = t[..., 0], t[..., 1], t[..., 2]
+    # 세로 녹화는 썸네일에서 버튼이 두세 줄뿐이라 색이 조금 옅어짐 → 밝기보다 색감(주황)으로 봄
+    full = (r >= 165) & (r - b >= 125) & (g * 100 >= r * 62) & (g * 100 <= r * 86)
+    if full.sum() < 10:
+        return None
+    warm = (r - b >= 60) & (r >= g) & (g > b)            # 글자가 섞여 어두워진 주황까지
+    best = None
+    for y in np.where(full.sum(axis=1) >= 8)[0]:
+        for x0, x1 in _runs(full[y]):
+            w = x1 - x0 + 1
+            if w < 9 or w > TW * 0.92:
+                continue
+            c0, c1 = x0 + w // 5, x1 - w // 5 + 1        # 둥근 끝은 빼고 가운데로 위아래 범위
+            inside = warm[:, c0:c1].mean(axis=1) >= 0.45
+            y0 = y1 = int(y)
+            while y0 > 0 and inside[y0 - 1]:
+                y0 -= 1
+            while y1 < TH - 1 and inside[y1 + 1]:
+                y1 += 1
+            h = y1 - y0 + 1
+            if h > 9 or w < h * 1.6 or not 0.2 <= (x0 + x1) / 2 / TW <= 0.8:
+                continue
+            if full[y0:y1 + 1, c0:c1].mean() < 0.3:
+                continue
+            if best is None or w > best[3] - best[2] + 1:
+                best = (y0, y1, int(x0), int(x1))
+    if best is None:
+        return None
+    y0, y1, x0, x1 = best
+    # 버튼 위쪽에 버튼만큼 긴 주황 가로줄(초대 상자 테두리)이 있는지: 위아래 줄보다 뚜렷하게 주황
+    tint = (r - b)[:, max(0, x0 - 1):x1 + 2]
+    lines = 0
+    for y in range(max(2, y0 - 32), y0 - 2):
+        near = np.maximum(tint[y - 2], tint[y + 2])
+        if ((tint[y] - near >= 14).mean() >= 0.55):
+            lines += 1
+    return y0, y1, x0, x1, lines >= 1
+
+
+def ticket_marks(a):
+    """썸네일마다 티켓 초대 화면인지: 0 아님, 1 버튼만 비슷함, 2 버튼과 상자 모두 있음"""
+    n = len(a.thumbs)
+    mark = np.zeros(n, np.int8)
+    boxes = [_ticket_box(th) for th in a.thumbs]
+    got = [b for b in boxes if b]
+    if not got:
+        return mark
+    for i, b in enumerate(boxes):
+        if b:
+            mark[i] = 2 if b[4] else 1
+    # 버튼만 비슷한 것은 같은 자리에 계속 있어야 인정 (움직이는 주황색 물건 제외)
+    for i in np.where(mark == 1)[0]:
+        same = [j for j in (i - 1, i + 1) if 0 <= j < n and boxes[j]
+                and max(abs(boxes[j][k] - boxes[i][k]) for k in range(4)) <= 2]
+        if not same:
+            mark[i] = 0
+    # 영상 대부분에 늘 떠 있으면 초대 화면이 아니라 사이트의 고정 버튼
+    if (mark == 1).mean() > 0.5:
+        mark[mark == 1] = 0
+    return mark
+
+
+def ticket_runs(a, duration):
+    """티켓 초대 화면 구간 [(시작, 끝, 확실함)]. 썸네일은 2초 이상 간격이라, 화면이 크게 바뀐 순간으로 경계를 맞춤"""
+    mark = ticket_marks(a)
+    n = len(mark)
+    out = []
+    for i, j in _runs(mark > 0):
+        if out and i - out[-1][1] <= 2:              # 한 장 놓친 틈은 이어 봄
+            out[-1][1] = j
+        else:
+            out.append([i, j])
+    res = []
+    inside = np.zeros(len(a), bool)
+    for i, j in out:
+        inside[max(0, int(i * a.tiv * a.fps)):int((j + 1) * a.tiv * a.fps)] = True
+    usual = float(np.median(a.chg[~inside])) if (~inside).sum() > 5 * a.fps else 0.0
+    for i, j in out:
+        sure = bool((mark[i:j + 1] == 2).any())
+        if not sure:
+            # 세로 녹화는 상자 테두리가 너무 가늘어 안 보임 → 버튼이 떠 있는 동안 화면이 평소보다 훨씬 조용하면 인정
+            q = a.chg[int((i + 0.6) * a.tiv * a.fps):max(1, int((j + 0.4) * a.tiv * a.fps))]
+            sure = len(q) > 0 and float(np.median(q)) < usual * 0.3
+        if not sure and j - i < 2:
+            continue
+
+        def edge(lo, hi, default, last):
+            k0, k1 = max(1, int(lo * a.fps)), min(len(a), int(hi * a.fps) + 1)
+            if k1 <= k0:
+                return default
+            c = a.chg[k0:k1]
+            m = float(c.max())
+            if m < 8.0:
+                return default
+            idx = np.where(c >= m * 0.6)[0]
+            return (k0 + int(idx[-1] if last else idx[0])) / a.fps
+        st = 0.0 if i == 0 else edge((i - 1.5) * a.tiv, (i + 0.6) * a.tiv, i * a.tiv, True)
+        en = duration if j >= n - 1 else edge((j - 0.6) * a.tiv, (j + 1.5) * a.tiv, (j + 1) * a.tiv, False)
+        if en - st >= 0.5:
+            res.append((round(max(0.0, st), 2), round(min(duration, en), 2), sure))
+    return res
+
+
+def add_tickets(segs, a, duration):
+    """이미 있는 구간 목록에 티켓 화면을 더함 (직접 고친 구간은 건드리지 않음). 새로 더한 개수를 돌려줌"""
+    n = 0
+    for st, en, sure in ticket_runs(a, duration):
+        got = sum(max(0.0, min(en, g["end"]) - max(st, g["start"])) for g in segs if g.get("cut"))
+        if got >= (en - st) * 0.9:
+            continue
+        # 이 화면 안에 통째로 든 자동 구간(짧은 멈춤·흐림 의심)은 티켓방 하나로 합침
+        segs[:] = [g for g in segs if not (g.get("auto", True) and g["start"] >= st - 0.6 and g["end"] <= en + 0.6)]
+        segs.append({"start": st, "end": en, "kind": "ticket", "cut": sure, "auto": True})
+        n += 1
+    segs.sort(key=lambda g: g["start"])
+    return n
+
+
 def detect(a, duration, s):
     """특징 기록 → 잘라낼 구간 목록 [{start,end,kind,cut,auto}]"""
     s = {**DEFAULTS, **(s or {})}
@@ -473,6 +601,8 @@ def detect(a, duration, s):
                 segs.append({"start": round(i / fps, 2), "end": round(min(duration, (j + 1) / fps), 2),
                              "kind": "blur2", "cut": False, "auto": True})
         segs.sort(key=lambda g: g["start"])
+    if s.get("ticket_on", True):
+        add_tickets(segs, a, duration)
     return segs
 
 
