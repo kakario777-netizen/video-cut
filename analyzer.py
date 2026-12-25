@@ -410,15 +410,33 @@ def region_blur(a, ratio=30.0, skip=None, cover=0.5):
 
 
 def _ticket_box(th):
+    return _ticket_box_at(th, 125, 60)
+
+
+def _ticket_box_warm(th):
+    """뒤 배경이 살색·주황 조명이라 버튼과 색이 이어져 보일 때: 더 진한 주황만 봄. 오탐이 늘 수 있어
+    같은 영상에서 이미 확실히 찾은 자리와 맞을 때만 씀"""
+    t = th.astype(np.int16)
+    top = float(np.sort((t[..., 0] - t[..., 2]).ravel())[-12])
+    if top < 140:
+        return None
+    for k in (0.6, 0.8):
+        got = _ticket_box_at(th, max(125, top * k), max(60, top * (k - 0.15)))
+        if got:
+            return got
+    return None
+
+
+def _ticket_box_at(th, deep, pale):
     """썸네일 한 장에서 티켓 구입 버튼(주황 알약 모양) 찾기 → (위, 아래, 왼쪽, 오른쪽, 테두리 있음) 또는 None
     크기·위치는 화면마다 다르므로 색과 모양, 그 위의 주황 테두리 상자로만 판단"""
     t = th.astype(np.int16)
     r, g, b = t[..., 0], t[..., 1], t[..., 2]
     # 세로 녹화는 썸네일에서 버튼이 두세 줄뿐이라 색이 조금 옅어짐 → 밝기보다 색감(주황)으로 봄
-    full = (r >= 165) & (r - b >= 125) & (g * 100 >= r * 62) & (g * 100 <= r * 86)
+    full = (r >= 165) & (r - b >= deep) & (g * 100 >= r * 62) & (g * 100 <= r * 86)
     if full.sum() < 10:
         return None
-    warm = (r - b >= 60) & (r >= g) & (g > b)            # 글자가 섞여 어두워진 주황까지
+    warm = (r - b >= pale) & (r >= g) & (g > b)            # 글자가 섞여 어두워진 주황까지
     best = None
     for y in np.where(full.sum(axis=1) >= 8)[0]:
         for x0, x1 in _runs(full[y]):
@@ -472,7 +490,33 @@ def ticket_marks(a):
     # 영상 대부분에 늘 떠 있으면 초대 화면이 아니라 사이트의 고정 버튼
     if (mark == 1).mean() > 0.5:
         mark[mark == 1] = 0
+    known = {boxes[i][:4] for i in np.where(mark == 2)[0]}
+    for i in np.where(mark == 0)[0] if known else ():
+        b = _ticket_box_warm(a.thumbs[i])
+        if b and any(max(abs(b[k] - q[k]) for k in range(4)) <= 2 for q in known):
+            boxes[i] = b
+            mark[i] = 2 if b[4] else 1
+    # 화면은 그대로인데 뒤 배경색이 버튼과 섞여 몇 장 놓치는 경우: 찾은 장과 같은 자리에 같은 버튼이 있으면 이어서 인정
+    for step in (1, -1):
+        ref = None
+        for i in (range(n) if step == 1 else range(n - 1, -1, -1)):
+            if mark[i] and boxes[i]:
+                ref = i
+            elif ref is not None:
+                if _same_button(a.thumbs[ref], a.thumbs[i], boxes[ref]):
+                    mark[i] = mark[ref]
+                else:
+                    ref = None
     return mark
+
+
+def _same_button(t0, t1, box):
+    """t0 의 버튼 자리에 t1 에도 같은 버튼(색·글자 무늬)이 있는지"""
+    y0, y1, x0, x1 = box[:4]
+    p, q = (t[y0:y1 + 1, x0 + 1:x1].astype(np.int16) for t in (t0, t1))
+    if p.size == 0:
+        return False
+    return float(np.abs(p - q).mean()) <= 14 and float((np.abs(p - q).max(axis=2) <= 40).mean()) >= 0.85
 
 
 def ticket_runs(a, duration):
@@ -575,6 +619,26 @@ def join_tickets(segs, tiv=2.0):
         segs[:] = out
     segs.sort(key=lambda g: g["start"])
     return n
+
+
+def mend_tickets(segs, a, duration):
+    """예전 버전이 조각내 저장한 티켓방을 지금 기준의 한 구간으로 맞춤. 고친 구간이 닿아 있으면 그대로 두고,
+    겹치는 티켓방이 없는 곳은 사용자가 지웠을 수 있어 새로 만들지 않음. 바뀐 화면 수를 돌려줌"""
+    n = 0
+    for st, en, sure in ticket_runs(a, duration):
+        hit = [g for g in segs if g["end"] > st and g["start"] < en]
+        old = [g for g in hit if g.get("kind") == "ticket" and g.get("cut") and g.get("auto", True)]
+        if not sure or not old or any(not g.get("auto", True) or (not g.get("cut") and g.get("kind") != "blur2")
+                                      for g in hit):
+            continue
+        s0, e0 = min(st, old[0]["start"]), max(en, old[-1]["end"])
+        if len(old) == 1 and old[0]["start"] - s0 < 0.5 and e0 - old[0]["end"] < 0.5:
+            continue
+        segs[:] = [g for g in segs if not any(g is o for o in old)]
+        segs.append({**old[0], "start": s0, "end": e0})
+        n += 1
+    segs.sort(key=lambda g: g["start"])
+    return n + join_tickets(segs, a.tiv)
 
 
 def detect(a, duration, s):

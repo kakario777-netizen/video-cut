@@ -163,14 +163,14 @@ def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=N
     restored, added = segs is not None, 0
     if restored and not upgrade:
         return segs, True, 0
-    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"), (".tj", "ticket_on"))
+    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"), (".t3", "ticket_on"))
             if settings.get(on, True) and not (restored and os.path.isfile(sf + k))]
     if not restored:
         segs = analyzer.detect(a, duration, settings)
     elif ".tk" in todo:
         added += analyzer.add_tickets(segs, a, duration)
-    if restored and ".tj" in todo and ".tk" not in todo:      # 1.0.28 에서 조각난 티켓방 잇기
-        added += analyzer.join_tickets(segs, a.tiv)
+    if restored and ".t3" in todo and ".tk" not in todo:      # 예전 버전에서 조각난 티켓방 잇기
+        added += analyzer.mend_tickets(segs, a, duration)
     if ".sh" in todo:
         added += shade.add(segs, shade_runs(path, a, info, settings, job, progress))
     try:
@@ -3224,6 +3224,14 @@ def _ticket_test():
                 json.dump(s2, f)
             s3, _, n3 = load_or_detect(p, a, info, {})
             up = r1 and n1 == 1 and mine in s1 and n3 == 0 and s3 == [mine]
+            # 예전 버전이 조각내 저장해 둔 것 → 한 번 하나로 이음
+            T = {"kind": "ticket", "cut": True, "auto": True}
+            with open(segs_file(p, int(a.fps)), "w", encoding="utf-8") as f:
+                json.dump([mine, {**T, "start": 20.0, "end": 23.0}, {**T, "start": 24.0, "end": 27.0},
+                           {**T, "start": 31.0, "end": 34.0}], f)
+            os.remove(segs_file(p, int(a.fps)) + ".t3")
+            s4, _, n4 = load_or_detect(p, a, info, {})
+            up = up and n4 == 1 and s4 == [mine, {**T, "start": 20.0, "end": 34.0}]
             print("ticket upgrade", "ok" if up else "FAIL", flush=True)
             ok = ok and up
     return ok
