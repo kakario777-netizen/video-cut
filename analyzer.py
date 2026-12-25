@@ -51,6 +51,7 @@ DEFAULTS = {
     "black_luma": 18,        # 평균 밝기가 이 값 미만이면 검은 화면(0~255)
     "black_min": 1.0,        # 검은 화면 최소 길이(초)
     "blur_on": True,
+    "suspect_on": True,      # 확실하지 않은 흐림도 점선으로 표시(자르지는 않음)
     "blur_ratio": 30,        # 평소 선명도의 이 % 미만이면 흐림
     "blur_min": 2.0,         # 흐림 최소 길이(초)
     "ticket_on": True,       # 티켓 쇼 초대 화면 찾기
@@ -471,13 +472,17 @@ def _ticket_box_at(th, deep, pale):
 
 
 def ticket_marks(a):
-    """썸네일마다 티켓 초대 화면인지: 0 아님, 1 버튼만 비슷함, 2 버튼과 상자 모두 있음"""
+    return ticket_scan(a)[0]
+
+
+def ticket_scan(a):
+    """썸네일마다 (티켓 초대 화면인지, 버튼 자리). 0 아님, 1 버튼만 비슷함, 2 버튼과 상자 모두 있음"""
     n = len(a.thumbs)
     mark = np.zeros(n, np.int8)
     boxes = [_ticket_box(th) for th in a.thumbs]
     got = [b for b in boxes if b]
     if not got:
-        return mark
+        return mark, boxes
     for i, b in enumerate(boxes):
         if b:
             mark[i] = 2 if b[4] else 1
@@ -507,7 +512,7 @@ def ticket_marks(a):
                     mark[i] = mark[ref]
                 else:
                     ref = None
-    return mark
+    return mark, boxes
 
 
 def _same_button(t0, t1, box):
@@ -560,10 +565,80 @@ def ticket_runs(a, duration):
     return res
 
 
-def add_tickets(segs, a, duration):
+def _clip(path, t0, t1, fps):
+    """t0~t1 초를 썸네일 크기 장면들로 읽음. 삼성 녹화는 멈춘 화면의 장면을 건너뛰므로 fps 필터로 시간을 맞춤"""
+    rc, out, _ = fftools.run([
+        fftools.FFMPEG, "-v", "error", "-nostdin", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", path, "-an",
+        "-vf", f"fps={fps}:start_time=0,scale={W}:{H}:flags=bilinear,scale={TW}:{TH}:flags=bilinear,format=rgb24",
+        "-f", "rawvideo", "-"], timeout=180)
+    k = len(out or b"") // (TW * TH * 3)
+    return np.frombuffer(out[:k * TW * TH * 3], np.uint8).reshape(k, TH, TW, 3) if k else np.zeros((0, TH, TW, 3), np.uint8)
+
+
+EDGE_FPS = 10
+EDGE_HOLE = 1.5            # 버튼이 이만큼 안 보였다 다시 보이는 건 같은 화면으로 봄(초)
+
+
+def ticket_exact(path, a, duration, job=None, progress=None):
+    """ticket_runs 의 시작·끝을 실제 영상에서 버튼이 나타나고 사라지는 순간으로 맞춤 (0.1초 단위)"""
+    runs = ticket_runs(a, duration)
+    if not runs:
+        return []
+    mark, boxes = ticket_scan(a)
+    span = max(6.0, 2.5 * a.tiv)
+
+    def seen(th, ref, box):
+        b = _ticket_box(th) or _ticket_box_warm(th)
+        return bool(b and max(abs(b[k] - box[k]) for k in range(4)) <= 2) or _same_button(ref, th, box)
+
+    def walk(t, way, ref, box):
+        """버튼이 보이는 t 에서 way 방향으로 따라가 사라지는 순간. 영상에서 확인이 안 되면 None"""
+        last = None
+        for _ in range(40):
+            t0, t1 = (max(0.0, t - 1), min(duration, t + span)) if way > 0 else (max(0.0, t - span), min(duration, t + 1))
+            if job is not None and job.cancelled:
+                raise RuntimeError("취소됨")
+            fr = _clip(path, t0, t1, EDGE_FPS)
+            hit = np.array([seen(f, ref, box) for f in fr], bool)
+            ts = t0 + np.arange(len(hit)) / EDGE_FPS
+            if last is None:
+                if not hit.any():
+                    return None
+                last = float(ts[hit][np.argmin(np.abs(ts[hit] - t))])        # t 와 가장 가까운 보이는 순간
+            for x in (ts[hit] if way > 0 else ts[hit][::-1]):
+                if 0 <= (x - last) * way <= EDGE_HOLE:
+                    last = float(x)
+            if (way > 0 and (t1 >= duration or t1 - last > EDGE_HOLE)) or (way < 0 and (t0 <= 0 or last - t0 > EDGE_HOLE)):
+                break
+            t = last
+        if way > 0:
+            return duration if duration - last <= 0.3 else last + 1.0 / EDGE_FPS
+        return 0.0 if last <= 0.15 else last
+    out = []
+    for q, (st, en, sure) in enumerate(runs):
+        if progress:
+            progress(q / len(runs), f"티켓방 시작·끝 맞추는 중 {q + 1}/{len(runs)}")
+        if out and en <= out[-1][1]:
+            continue
+        idx = [i for i in range(len(mark)) if mark[i] and st - 2 * a.tiv <= i * a.tiv <= en + a.tiv]
+        withbox = [i for i in idx if boxes[i]]
+        if withbox:
+            ref = max(withbox, key=lambda i: (mark[i], -abs(i * a.tiv - (st + en) / 2)))
+            s1 = walk(min(max(idx[0] * a.tiv, st), en), -1, a.thumbs[ref], boxes[ref])
+            e1 = walk(max(min(idx[-1] * a.tiv, en), st), 1, a.thumbs[ref], boxes[ref])
+            if s1 is not None and e1 is not None and e1 > s1:
+                st, en = s1, e1
+        if out and st <= out[-1][1]:
+            out[-1] = (out[-1][0], max(en, out[-1][1]), out[-1][2] or sure)
+        else:
+            out.append((round(st, 2), round(en, 2), sure))
+    return out
+
+
+def add_tickets(segs, a, duration, runs=None):
     """이미 있는 구간 목록에 티켓 화면을 더함 (직접 고친 구간은 건드리지 않음). 새로 더한 개수를 돌려줌"""
     n = 0
-    for st, en, sure in ticket_runs(a, duration):
+    for st, en, sure in (ticket_runs(a, duration) if runs is None else runs):
         got = sum(max(0.0, min(en, g["end"]) - max(st, g["start"])) for g in segs if g.get("cut"))
         if got >= (en - st) * 0.9:
             continue
@@ -607,12 +682,12 @@ def join_tickets(segs, tiv=2.0):
                 continue
             elif x.get("kind") == "blur2" and not x.get("cut"):
                 if t["end"] - x["start"] > 0 and x["end"] > t["end"]:
-                    if x["start"] < t["start"] - 1:
+                    if t["start"] - x["start"] >= SUSPECT_MIN:
                         out.append({**x, "end": t["start"]})
                     x["start"] = t["end"]
                 else:
                     x["end"] = t["start"]
-                if x["end"] - x["start"] >= 1:
+                if x["end"] - x["start"] >= SUSPECT_MIN:
                     out.append(x)
             else:
                 out.append(x)
@@ -621,18 +696,18 @@ def join_tickets(segs, tiv=2.0):
     return n
 
 
-def mend_tickets(segs, a, duration):
+def mend_tickets(segs, a, duration, runs=None):
     """예전 버전이 조각내 저장한 티켓방을 지금 기준의 한 구간으로 맞춤. 고친 구간이 닿아 있으면 그대로 두고,
     겹치는 티켓방이 없는 곳은 사용자가 지웠을 수 있어 새로 만들지 않음. 바뀐 화면 수를 돌려줌"""
     n = 0
-    for st, en, sure in ticket_runs(a, duration):
+    for st, en, sure in (ticket_runs(a, duration) if runs is None else runs):
         hit = [g for g in segs if g["end"] > st and g["start"] < en]
         old = [g for g in hit if g.get("kind") == "ticket" and g.get("cut") and g.get("auto", True)]
         if not sure or not old or any(not g.get("auto", True) or (not g.get("cut") and g.get("kind") != "blur2")
                                       for g in hit):
             continue
-        s0, e0 = min(st, old[0]["start"]), max(en, old[-1]["end"])
-        if len(old) == 1 and old[0]["start"] - s0 < 0.5 and e0 - old[0]["end"] < 0.5:
+        s0, e0 = st, en
+        if len(old) == 1 and abs(old[0]["start"] - s0) < 0.15 and abs(e0 - old[0]["end"]) < 0.15:
             continue
         segs[:] = [g for g in segs if not any(g is o for o in old)]
         segs.append({**old[0], "start": s0, "end": e0})
@@ -641,7 +716,7 @@ def mend_tickets(segs, a, duration):
     return n + join_tickets(segs, a.tiv)
 
 
-def detect(a, duration, s):
+def detect(a, duration, s, tickets=None):
     """특징 기록 → 잘라낼 구간 목록 [{start,end,kind,cut,auto}]"""
     s = {**DEFAULTS, **(s or {})}
     fps = a.fps
@@ -699,7 +774,7 @@ def detect(a, duration, s):
         if segs[-1]["end"] >= duration - 0.01 and segs[-1]["kind"] in ("black", "freeze", "wait"):
             segs[-1]["kind"] = "end"
     # 안내창·채팅이 또렷한 흐림 화면: 확실하지 않으니 표시만 하고 기본은 '살림' (직접 자르기를 눌러야 잘림)
-    if s.get("blur_on", True):
+    if s.get("blur_on", True) and s.get("suspect_on", True):
         sus = region_blur(a, float(s["blur_ratio"]), black | frozen)
         win = int(round(LAY_WIN * fps))
         for (_, j1), (i2, _) in zip(_runs(sus), _runs(sus)[1:]):
@@ -712,11 +787,11 @@ def detect(a, duration, s):
                              "kind": "blur2", "cut": False, "auto": True})
         segs.sort(key=lambda g: g["start"])
     if s.get("ticket_on", True):
-        add_tickets(segs, a, duration)
+        add_tickets(segs, a, duration, tickets)
     return segs
 
 
-SUSPECT_MIN = 8.0          # '흐림 의심' 최소 길이(초)
+SUSPECT_MIN = 20.0         # '흐림 의심' 최소 길이(초)
 
 
 def keep_ranges(segs, duration, min_keep=0.3):

@@ -119,25 +119,23 @@ def segs_file(path, fps):
     return analyzer.cache_path(path, fps)[:-4] + ".segs.json"
 
 
-def shade_runs(path, a, info, settings, job=None, progress=None, only_saved=False):
-    """알림창을 내린 구간 [(시작, 끝)]. 영상마다 한 번만 찾고 결과를 저장해 둠"""
-    if not settings.get("shade_on", True):
-        return []
-    fn = analyzer.cache_path(path, int(a.fps))[:-4] + ".shade.json"
+def _found_runs(path, a, name, find, job, only_saved, what):
+    """영상 장면을 직접 확인해 찾은 구간. 영상마다 한 번만 찾고 결과를 저장해 둠. 못 찾았으면 None"""
+    fn = analyzer.cache_path(path, int(a.fps))[:-4] + name
     try:
         with open(fn, encoding="utf-8") as f:
-            return [(float(x), float(y)) for x, y in json.load(f)]
+            return [tuple(x) for x in json.load(f)]
     except (OSError, ValueError, TypeError):
         pass
     if only_saved:
-        return []
+        return None
     try:
-        runs = shade.find(path, info, a, job=job, progress=progress)
+        runs = find()
     except Exception as e:
         if job is not None and job.cancelled:
             raise
-        errlog.write("알림창 가림 찾기", str(e) or type(e).__name__, path=path, exc=e)
-        return []
+        errlog.write(what, str(e) or type(e).__name__, path=path, exc=e)
+        return None
     try:
         with open(fn + ".tmp", "w", encoding="utf-8") as f:
             json.dump(runs, f)
@@ -145,6 +143,26 @@ def shade_runs(path, a, info, settings, job=None, progress=None, only_saved=Fals
     except OSError:
         pass
     return runs
+
+
+SHADE_FILE, TICKET_FILE = ".shade.json", ".ticket.json"
+
+
+def shade_runs(path, a, info, settings, job=None, progress=None, only_saved=False):
+    """알림창을 내린 구간 [(시작, 끝)]"""
+    if not settings.get("shade_on", True):
+        return []
+    return _found_runs(path, a, SHADE_FILE, lambda: shade.find(path, info, a, job=job, progress=progress),
+                       job, only_saved, "알림창 가림 찾기") or []
+
+
+def ticket_times(path, a, info, settings, job=None, progress=None, only_saved=False):
+    """티켓방 구간 [(시작, 끝, 확실함)]. None 이면 썸네일로만 찾은 값을 씀"""
+    if not settings.get("ticket_on", True):
+        return []
+    return _found_runs(path, a, TICKET_FILE,
+                       lambda: analyzer.ticket_exact(path, a, info["duration"], job=job, progress=progress),
+                       job, only_saved, "티켓방 시작·끝 맞추기")
 
 
 def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=None, progress=None):
@@ -160,21 +178,29 @@ def load_or_detect(path, a, info, settings, keep_saved=True, upgrade=True, job=N
                 segs = json.load(f)
         except Exception:
             segs = None
-    restored, added = segs is not None, 0
+    restored, added, tidy = segs is not None, 0, False
     if restored and not upgrade:
         return segs, True, 0
-    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"), (".t3", "ticket_on"))
+    todo = [k for k, on in ((".tk", "ticket_on"), (".sh", "shade_on"), (".t4", "ticket_on"))
             if settings.get(on, True) and not (restored and os.path.isfile(sf + k))]
+    if ".tk" in todo or ".t4" in todo or not restored:
+        times = ticket_times(path, a, info, settings, job, progress)
     if not restored:
-        segs = analyzer.detect(a, duration, settings)
-    elif ".tk" in todo:
-        added += analyzer.add_tickets(segs, a, duration)
-    if restored and ".t3" in todo and ".tk" not in todo:      # 예전 버전에서 조각난 티켓방 잇기
-        added += analyzer.mend_tickets(segs, a, duration)
+        segs = analyzer.detect(a, duration, settings, tickets=times)
+    elif ".t4" in todo:
+        # 짧은 '흐림 의심'은 너무 자주 떠서 이제 표시하지 않음 (직접 자르기로 바꾼 것은 그대로)
+        n0 = len(segs)
+        segs = [g for g in segs if not (g.get("kind") == "blur2" and not g.get("cut") and g.get("auto", True)
+                                        and g["end"] - g["start"] < analyzer.SUSPECT_MIN)]
+        tidy = len(segs) != n0
+        if ".tk" in todo:
+            added += analyzer.add_tickets(segs, a, duration, times)
+        else:                                   # 조각나거나 시작·끝이 어긋난 티켓방 맞추기
+            added += analyzer.mend_tickets(segs, a, duration, times)
     if ".sh" in todo:
         added += shade.add(segs, shade_runs(path, a, info, settings, job, progress))
     try:
-        if added or not restored:
+        if added or tidy or not restored:
             with open(sf + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(segs, f, ensure_ascii=False)
             os.replace(sf + ".tmp", sf)
@@ -1495,7 +1521,7 @@ class App:
         if self.segs:
             self.select(0)
         nsus = sum(1 for g in self.segs if g.get("kind") == "blur2" and not g.get("cut"))
-        msg = (f"이전에 확인하던 내용에서 티켓방·알림창 가림 {restored}곳을 새로 더하거나 이었습니다. 타임라인에서 확인하세요."
+        msg = (f"이전에 확인하던 내용에서 티켓방·알림창 가림 {restored}곳을 새로 더하거나 맞췄습니다. 타임라인에서 확인하세요."
                if restored is not True and restored else
                "이전에 확인하던 내용을 불러왔습니다. (새로 찾으려면 '다시 찾기')") if restored else \
             f"분석 완료 — 잘라낼 구간 {sum(1 for g in self.segs if g.get('cut'))}개" + (
@@ -1508,12 +1534,14 @@ class App:
         if any(not s.get("auto", True) for s in self.segs) or any(bool(s.get("cut")) == (s.get("kind") == "blur2") for s in self.segs):
             if not messagebox.askyesno(APP_NAME, "직접 고친 내용이 사라지고 설정 기준으로 다시 찾습니다. 계속할까요?"):
                 return
-        no_shade = self.s.get("shade_on", True) and not os.path.isfile(
-            analyzer.cache_path(self.path, int(self.analysis.fps))[:-4] + ".shade.json")
-        if int(self.analysis.fps) != int(self.s.get("analysis_fps", 5)) or no_shade:    # 뒤에서 찾아야 하는 경우
+        base = analyzer.cache_path(self.path, int(self.analysis.fps))[:-4]
+        look = any(self.s.get(k, True) and not os.path.isfile(base + f)
+                   for k, f in (("shade_on", SHADE_FILE), ("ticket_on", TICKET_FILE)))
+        if int(self.analysis.fps) != int(self.s.get("analysis_fps", 5)) or look:    # 뒤에서 찾아야 하는 경우
             self.switch_to(self.path, use_cache=True, keep_saved=False)
             return
-        self.segs = analyzer.detect(self.analysis, self.info["duration"], self.s)
+        self.segs = analyzer.detect(self.analysis, self.info["duration"], self.s, tickets=ticket_times(
+            self.path, self.analysis, self.info, self.s, only_saved=True))
         shade.add(self.segs, shade_runs(self.path, self.analysis, self.info, self.s, only_saved=True))
         self.sel = None
         self._save_state()
@@ -2751,6 +2779,10 @@ class SettingsDialog(tk.Toplevel):
         ttk.Checkbutton(f, text="흐림·가림 화면도 찾기", variable=self.blur_on).grid(row=r, column=0, sticky="w",
                                                                               pady=(6, 0))
         r += 1
+        self.suspect_on = tk.BooleanVar(value=bool(app.s.get("suspect_on", True)))
+        ttk.Checkbutton(f, text="'흐림 의심' 점선 표시 (자르지는 않음)", variable=self.suspect_on).grid(
+            row=r, column=0, sticky="w")
+        r += 1
         self.ticket_on = tk.BooleanVar(value=bool(app.s.get("ticket_on", True)))
         ttk.Checkbutton(f, text="티켓방 초대 화면 찾아 자르기", variable=self.ticket_on).grid(row=r, column=0, sticky="w")
         r += 1
@@ -2813,6 +2845,7 @@ class SettingsDialog(tk.Toplevel):
             v.set(str(analyzer.DEFAULTS[key]))
         self.blur_on.set(True)
         self.ticket_on.set(True)
+        self.suspect_on.set(True)
         self.shade_on.set(True)
         self.gpu.set(True)
         self.enc.set("자동 선택")
@@ -2829,6 +2862,7 @@ class SettingsDialog(tk.Toplevel):
             s[key] = int(x) if key in ("analysis_fps", "black_luma", "blur_ratio") else x
         s["blur_on"] = self.blur_on.get()
         s["ticket_on"] = self.ticket_on.get()
+        s["suspect_on"] = self.suspect_on.get()
         s["shade_on"] = self.shade_on.get()
         s["use_gpu"] = self.gpu.get()
         s["encoder"] = next((k for k, n in self.enc_names if n == self.enc.get()), "auto")
@@ -3209,8 +3243,8 @@ def _ticket_test():
         info = fftools.probe(p)
         a = analyzer.analyze(p, info, dict(analyzer.DEFAULTS))
         got = []            # 흐림 규칙으로 이미 잘린 것과 상관없이 티켓 탐지만 봄
-        analyzer.add_tickets(got, a, info["duration"])
-        good = (len(got) == 1 and got[0]["cut"] and abs(got[0]["start"] - 20) <= 0.7 and abs(got[0]["end"] - 34) <= 0.7
+        analyzer.add_tickets(got, a, info["duration"], ticket_times(p, a, info, {}))
+        good = (len(got) == 1 and got[0]["cut"] and abs(got[0]["start"] - 20) <= 0.25 and abs(got[0]["end"] - 34) <= 0.25
                 ) if real else not got
         print("ticket", name, [(g["start"], g["end"], g["cut"]) for g in got], "ok" if good else "FAIL", flush=True)
         ok = ok and good
@@ -3229,9 +3263,10 @@ def _ticket_test():
             with open(segs_file(p, int(a.fps)), "w", encoding="utf-8") as f:
                 json.dump([mine, {**T, "start": 20.0, "end": 23.0}, {**T, "start": 24.0, "end": 27.0},
                            {**T, "start": 31.0, "end": 34.0}], f)
-            os.remove(segs_file(p, int(a.fps)) + ".t3")
+            os.remove(segs_file(p, int(a.fps)) + ".t4")
             s4, _, n4 = load_or_detect(p, a, info, {})
-            up = up and n4 == 1 and s4 == [mine, {**T, "start": 20.0, "end": 34.0}]
+            up = up and n4 == 1 and len(s4) == 2 and s4[0] == mine and abs(s4[1]["start"] - 20) <= 0.25 \
+                and abs(s4[1]["end"] - 34) <= 0.25
             print("ticket upgrade", "ok" if up else "FAIL", flush=True)
             ok = ok and up
     return ok
@@ -3246,7 +3281,7 @@ def _join_test():
     segs = [sus, T(100, 108), T(109, 120), T(123, 150), T(200, 210), T(290, 302), keep, T(306, 320)]
     n = analyzer.join_tickets(segs)
     got = [(g["kind"], g["start"], g["end"]) for g in segs]
-    ok = n == 2 and got == [("blur2", 98.0, 100), ("ticket", 100, 150), ("ticket", 200, 210), ("ticket", 290, 302),
+    ok = n == 2 and got == [("ticket", 100, 150), ("ticket", 200, 210), ("ticket", 290, 302),
                             ("manual", 303.0, 305.0), ("ticket", 306, 320)] and analyzer.join_tickets(segs) == 0
     print("ticket join", "ok" if ok else f"FAIL {n} {got}", flush=True)
     return ok
