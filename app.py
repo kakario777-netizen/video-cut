@@ -22,6 +22,7 @@ import layout
 import updater
 import history
 import errlog
+import ui
 from version import VERSION
 
 APP_NAME = "비디오 컷"
@@ -32,27 +33,28 @@ FONT_T = ("Consolas", 13, "bold")
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".ts", ".flv", ".m4v", ".avi", ".webm")
 
 # 색 (어두운 편집기 느낌)
-BG = "#1c1e23"
-PANEL = "#25282f"
-PANEL2 = "#2f333b"
-LINE = "#3b404a"
-TEXT = "#e7e9ec"
-SUB = "#9aa1ab"
-ACCENT = "#1fc8a9"
-ACCENT_D = "#159c84"
-TL_BG = "#17191d"
-RULER_BG = "#202329"
+BG = ui.BG
+PANEL = ui.PANEL
+PANEL2 = ui.PANEL2
+LINE = ui.LINE
+TEXT = ui.TEXT
+SUB = ui.SUB
+ACCENT = ui.ACCENT
+ACCENT_D = ui.ACCENT_D
+TL_BG = "#121418"
+RULER_BG = "#1a1d22"
 PLAYHEAD = "#ff4d5e"
 
 # 타임라인 배치
 RULER_H = 26
 LANE_Y = 34
 LANE_H = 72
-CROP_Y = LANE_Y + LANE_H + 7      # 자동 크롭 구간 줄
-CROP_H = 9
-RES_Y = CROP_Y + CROP_H + 6
-RES_H = 10
-TL_H = RES_Y + RES_H + 12
+CROP_Y = LANE_Y + LANE_H + 7      # 크롭 구간 줄
+CROP_H = 26
+CROP_COLS = ("#3d8bd9", "#8a6fe0", "#d9669a", "#3aa6a0", "#c98a3a", "#6d8f3f")     # 구간마다 다른 색
+RES_Y = CROP_Y + CROP_H + 7
+RES_H = 8
+TL_H = RES_Y + RES_H + 9
 EDGE_PX = 7
 
 if sys.platform == "win32":
@@ -75,7 +77,7 @@ EXPORT_MODES = [
 ]
 PREVIEW_Q = [("1/4", 0.25), ("1/2", 0.5), ("1:1", 1.0)]
 SPEEDS = [("0.5x", 0.5), ("1x", 1.0), ("2x", 2.0), ("4x", 4.0)]
-HANGUL_KEYS = {"ㅌ": "x", "ㅑ": "i", "ㅐ": "o", "ㅁ": "a"}
+HANGUL_KEYS = {"ㅌ": "x", "ㅑ": "i", "ㅐ": "o", "ㅁ": "a", "ㅊ": "c"}
 
 
 # ── 설정 ──
@@ -237,77 +239,12 @@ def hex_rgb(h):
 
 
 def apply_theme(root):
-    st = ttk.Style()
-    st.theme_use("clam")
-    root.configure(bg=BG)
-    root.option_add("*Font", FONT)
-    root.option_add("*TCombobox*Listbox.background", PANEL2)
-    root.option_add("*TCombobox*Listbox.foreground", TEXT)
-    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT_D)
-    root.option_add("*TCombobox*Listbox.selectForeground", "white")
-    st.configure(".", background=BG, foreground=TEXT, fieldbackground=PANEL2, bordercolor=LINE,
-                 lightcolor=PANEL2, darkcolor=PANEL2, troughcolor=PANEL, focuscolor=ACCENT,
-                 selectbackground=ACCENT_D, selectforeground="white", insertcolor=TEXT, font=FONT,
-                 arrowcolor=TEXT)
-    st.configure("TFrame", background=BG)
-    st.configure("Panel.TFrame", background=PANEL)
-    st.configure("TLabel", background=BG, foreground=TEXT)
-    st.configure("Panel.TLabel", background=PANEL, foreground=TEXT)
-    st.configure("Sub.TLabel", background=PANEL, foreground=SUB, font=FONT_S)
-    st.configure("SubBG.TLabel", background=BG, foreground=SUB, font=FONT_S)
-    st.configure("Head.TLabel", background=PANEL, foreground=TEXT, font=FONT_B)
-    st.configure("Time.TLabel", background=PANEL, foreground=ACCENT, font=FONT_T)
-    st.configure("TButton", background=PANEL2, foreground=TEXT, padding=(10, 5), borderwidth=1,
-                 bordercolor=LINE, focusthickness=0)
-    st.map("TButton", background=[("disabled", PANEL), ("pressed", "#2a2e35"), ("active", "#3a3f49")],
-           foreground=[("disabled", "#666b73")])
-    st.configure("Tool.TButton", padding=(8, 3), width=-4)     # 글자 길이에 맞춤 (좁은 화면에서 안 잘리게)
-    st.configure("Accent.TButton", background=ACCENT, foreground="#08201b", font=FONT_B, padding=(18, 6),
-                 bordercolor=ACCENT)
-    st.map("Accent.TButton", background=[("disabled", "#2d5a52"), ("pressed", ACCENT_D), ("active", "#3fd8bc")])
-    st.configure("Tab.TButton", background=PANEL, foreground=SUB, padding=(14, 6), bordercolor=PANEL,
-                 font=FONT_B)
-    st.map("Tab.TButton", background=[("active", PANEL2)])
-    st.configure("TabOn.TButton", background=BG, foreground=ACCENT, padding=(14, 6), bordercolor=ACCENT,
-                 font=FONT_B)
-    st.map("TabOn.TButton", background=[("active", BG)])
-    for k in ("Tab", "TabOn"):              # 목록 보기 전환용 작은 버튼
-        st.configure(f"Q{k}.TButton", **{o: st.lookup(f"{k}.TButton", o) for o in
-                                          ("background", "foreground", "bordercolor", "font")}, padding=(8, 3))
-        st.map(f"Q{k}.TButton", background=[("active", PANEL2 if k == "Tab" else BG)])
-    st.configure("Play.TButton", background=PANEL2, font=("맑은 고딕", 11, "bold"), padding=(14, 4))
-    st.configure("TCheckbutton", background=PANEL, foreground=TEXT, indicatorbackground=PANEL2,
-                 indicatorforeground=ACCENT, focusthickness=0)
-    st.map("TCheckbutton", background=[("active", PANEL)], indicatorbackground=[("selected", PANEL2)])
-    st.configure("BG.TCheckbutton", background=BG)
-    st.map("BG.TCheckbutton", background=[("active", BG)])
-    st.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2, foreground=TEXT, arrowcolor=TEXT,
-                 bordercolor=LINE)
-    st.map("TCombobox", fieldbackground=[("readonly", PANEL2)], foreground=[("readonly", TEXT)],
-           selectbackground=[("readonly", PANEL2)], selectforeground=[("readonly", TEXT)])
-    st.configure("TEntry", fieldbackground=PANEL2, foreground=TEXT, bordercolor=LINE)
-    st.configure("TSpinbox", fieldbackground=PANEL2, foreground=TEXT, background=PANEL2, arrowcolor=TEXT,
-                 bordercolor=LINE)
-    st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=27,
-                 bordercolor=PANEL, borderwidth=0)
-    st.map("Treeview", background=[("selected", ACCENT_D)], foreground=[("selected", "white")])
-    st.configure("Treeview.Heading", background=PANEL2, foreground=SUB, font=FONT_S, relief="flat",
-                 bordercolor=PANEL2)
-    st.map("Treeview.Heading", background=[("active", PANEL2)])
-    st.configure("TScrollbar", background=PANEL2, troughcolor=TL_BG, bordercolor=TL_BG, arrowcolor=SUB,
-                 lightcolor=PANEL2, darkcolor=PANEL2)
-    st.map("TScrollbar", background=[("active", "#454b56")])
-    st.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL2, bordercolor=PANEL2,
-                 lightcolor=ACCENT, darkcolor=ACCENT)
-    st.configure("TLabelframe", background=PANEL, bordercolor=LINE)
-    st.configure("TLabelframe.Label", background=PANEL, foreground=SUB, font=FONT_S)
-    st.configure("TPanedwindow", background=LINE)
-    st.configure("TSeparator", background=LINE)
+    ui.init(root)
+    ui.theme(root)
 
 
 def btn(parent, text, cmd, style="Tool.TButton", **kw):
-    b = ttk.Button(parent, text=text, command=cmd, style=style, takefocus=0, **kw)
-    return b
+    return ttk.Button(parent, text=text, command=cmd, style=style, takefocus=0, **kw)
 
 
 class App:
@@ -334,6 +271,10 @@ class App:
         self.batch_only = False
         self.fg_path = None
         self.crop = None         # 지금 영상의 자동 크롭 계획
+        self.csel = None         # 고른 크롭 구간
+        self.last_kind = "cut"    # 마지막으로 고른 것 (Del 키가 지울 대상)
+        self.undo_st, self.redo_st, self.snap = [], [], None     # 실행 취소
+        self.th_queue, self.th_run = [], False
         self.q = []
         self.view = (0.0, 1.0)
         self.t = 0.0
@@ -352,6 +293,11 @@ class App:
             root.iconbitmap(default=os.path.join(fftools.app_dir(), "icon.ico"))
         except Exception:
             pass
+        if self.s.get("ui_ver", 0) < 2:         # 새 화면: 영상 목록을 왼쪽에 (원하면 설정에서 위로)
+            self.s["ui_ver"] = 2
+            self.s["queue_pos"] = "left"
+            for k in ("sash_top", "sash_left"):
+                self.s.pop(k, None)
         root.geometry(self.s.get("geometry", "1560x940"))
         root.minsize(1240, 780)
         apply_theme(root)
@@ -370,49 +316,63 @@ class App:
     # ════════════════ 화면 구성 ════════════════
     def _build(self):
         r = self.root
+        px, B = ui.px, ui.button
         r.grid_columnconfigure(0, weight=1)
         r.grid_rowconfigure(1, weight=1)
+        self.dark_var = tk.BooleanVar(value=bool(self.s.get("darken", True)))
+        self.skip_var = tk.BooleanVar(value=bool(self.s.get("skip_cut", False)))
+        self.sound_var = tk.BooleanVar(value=bool(self.s.get("sound", True)))
+        self.speed_var = tk.StringVar(value=self.s.get("speed", "1x"))
+        self.pq_var = tk.StringVar(value=self.s.get("preview_q", "1/2"))
+        self.mode_var = tk.StringVar(value=dict(EXPORT_MODES).get(self.s.get("export_mode", "auto")))
+        self.q_var = tk.IntVar(value=int(self.s.get("quality", 24)))
+        self.dir_var = tk.StringVar(value=self.s.get("out_dir", ""))
+        self.crop_var = tk.BooleanVar(value=bool(self.s.get("auto_crop", True)))
 
-        # 위 막대
-        top = ttk.Frame(r, style="Panel.TFrame", padding=(10, 7))
+        # ── 위 막대: 화면 전환 / 더보기 / 내보내기 ──
+        top = ttk.Frame(r, style="Panel.TFrame", padding=(px(12), px(8)))
         top.grid(row=0, column=0, sticky="ew")
-        self.tab_edit = btn(top, "자르기·인코딩", lambda: self.show_page("edit"), "TabOn.TButton")
+        self.tab_edit = B(top, lambda: self.show_page("edit"), "편집", "cut", style="TabOn.TButton")
         self.tab_edit.pack(side="left")
-        self.tab_fix = btn(top, "깨진 영상 복구", lambda: self.show_page("fix"), "Tab.TButton")
-        self.tab_fix.pack(side="left", padx=(2, 14))
-        btn(top, "영상 추가", self.open_file, "TButton").pack(side="left")
-        self.file_lbl = ttk.Label(top, text="영상 파일을 추가하거나 이 창에 끌어다 놓으세요. (여러 개 가능)", style="Sub.TLabel")
-        self.file_lbl.pack(side="left", padx=14)
-        self.export_btn = btn(top, "체크한 영상 모두 내보내기", self.export_all, "Accent.TButton")
+        self.tab_fix = B(top, lambda: self.show_page("fix"), "깨진 영상 복구", "wrench", style="Tab.TButton")
+        self.tab_fix.pack(side="left", padx=(px(4), px(14)))
+        self.export_btn = B(top, self.open_export, "내보내기", "export", style="Accent.TButton")
         self.export_btn.pack(side="right")
-        btn(top, "설정", lambda: SettingsDialog(self), "TButton").pack(side="right", padx=6)
-        self.upd_btn = btn(top, "업데이트 확인", lambda: UpdateDialog(self), "TButton")
-        self.upd_btn.pack(side="right")
-        btn(top, "변환 기록", self.open_log, "TButton").pack(side="right", padx=6)
-        self.err_btn = btn(top, "오류 기록", self.open_errlog, "TButton")
-        self.err_btn.pack(side="right")
+        self.more_btn = B(top, self.open_more, ic="menu", style="Icon.TButton", tip="변환 기록 · 오류 기록 · 업데이트 · 설정")
+        self.more_btn.pack(side="right", padx=(px(6), px(10)))
+        # 알릴 것이 있을 때만 나타나는 버튼
+        self.upd_btn = B(top, lambda: UpdateDialog(self), "업데이트 확인", style="On.TButton")
+        self.err_btn = B(top, self.open_errlog, "오류 기록", style="Warn.TButton")
         self.err_new = 0
         errlog.VERSION = VERSION
         errlog._listeners.append(lambda where, msg: self.post("errlog"))
 
-        # 가운데: 프리뷰 + 오른쪽 패널
+        # ── 가운데: 목록 | 프리뷰 | 구간 ──
         body = ttk.Frame(r, style="TFrame")
-        body.grid(row=1, column=0, sticky="nsew", pady=(1, 0))
+        body.grid(row=1, column=0, sticky="nsew", pady=(px(5), 0))
         self.page_body = body
         mid = ttk.PanedWindow(body, orient="horizontal")
         self.page_mid = body
         self.page = "edit"
-        left = ttk.Frame(mid, style="TFrame")
-        right = ttk.Frame(mid, style="Panel.TFrame", width=410)
+        left = ttk.Frame(mid, style="Panel.TFrame")
+        right = ttk.Frame(mid, style="Panel.TFrame", width=px(360))
         mid.add(left, weight=4)
-        mid.add(right, weight=1)
+        mid.add(right, weight=0)
         self.page_midpw = mid
 
+        nb = ttk.Frame(left, style="Panel.TFrame", padding=(px(12), px(7)))
+        nb.pack(fill="x")
+        self.file_sub = ttk.Label(nb, text="", style="Sub.TLabel")
+        self.file_sub.pack(side="right")
+        self.file_lbl = ttk.Label(nb, text="", style="Name.TLabel")
+        self.file_lbl.pack(side="left", fill="x", expand=True)
+
+        tr = ttk.Frame(left, style="Panel.TFrame", padding=(px(12), px(7)))
+        tr.pack(side="bottom", fill="x")
         self.pv = tk.Canvas(left, bg="#000000", highlightthickness=0, cursor="arrow")
         self.pv.pack(fill="both", expand=True)
         self.pv_img = self.pv.create_image(0, 0, anchor="center")
-        self.pv_msg = self.pv.create_text(0, 0, text="영상을 열거나 끌어다 놓으세요", fill=SUB,
-                                          font=("맑은 고딕", 14))
+        self.pv_msg = self.pv.create_text(0, 0, text="영상을 열거나 끌어다 놓으세요", fill=SUB, font=("맑은 고딕", 14))
         self.pv_badge_bg = self.pv.create_rectangle(0, 0, 0, 0, fill="#c62838", outline="", state="hidden")
         self.pv_badge = self.pv.create_text(0, 0, text="", fill="white", font=FONT_B, anchor="nw", state="hidden")
         self.pv_frame = self.pv.create_rectangle(0, 0, 0, 0, outline="#c62838", width=3, state="hidden")
@@ -420,187 +380,157 @@ class App:
         self.pv.bind("<ButtonPress-1>", self._pv_press)
         self.pv.bind("<B1-Motion>", self._pv_motion)
         self.pv.bind("<ButtonRelease-1>", self._pv_release)
-        self.pv_sel = self.pv.create_rectangle(0, 0, 0, 0, outline="#3d8bd9", width=2, dash=(6, 3), state="hidden")
-        self.pv_hint = self.pv.create_text(0, 0, text="", fill="white", font=FONT_B, anchor="n", state="hidden")
+        self.pv.bind("<Motion>", self._pv_hover)
         self.crop_draw = False
         self.pv_geom = None
-        self.draw_start = None
+        self.pv_drag = None
+        # 크롭 영역을 그릴 때만 프리뷰 위에 뜨는 막대
+        self.cropbar = cb = ttk.Frame(self.pv, style="Panel.TFrame", padding=(px(10), px(6)))
+        self.cropbar_lbl = ttk.Label(cb, text="", style="Panel.TLabel")
+        self.cropbar_lbl.pack(side="left", padx=(0, px(12)))
+        B(cb, self._crop_whole, "영상 전체에 적용", "whole", tip="이 영역을 처음부터 끝까지 하나로 씁니다 (다른 크롭 구간은 없어짐)").pack(
+            side="left", padx=(0, px(6)))
+        B(cb, self.toggle_crop_draw, "완료", "keep", style="Accent.TButton").pack(side="left")
 
-        tr = ttk.Frame(left, style="Panel.TFrame", padding=(10, 6))
-        tr.pack(fill="x")
-        self.time_lbl = ttk.Label(tr, text="00:00.0 / 00:00", style="Time.TLabel", width=18)
+        # 재생 막대
+        tl_ = ttk.Frame(tr, style="Panel.TFrame")
+        tl_.pack(side="left")
+        self.time_lbl = ttk.Label(tl_, text="00:00.0 / 00:00", style="Time.TLabel", width=18)
         self.time_lbl.pack(side="left")
-        mid_btns = ttk.Frame(tr, style="Panel.TFrame")
-        mid_btns.pack(side="left", padx=(10, 0))
-        btn(mid_btns, "|◀ 이전 구간", lambda: self.jump_seg(-1)).pack(side="left")
-        btn(mid_btns, "◀ 1초", lambda: self.step(-1.0)).pack(side="left", padx=2)
-        self.play_btn = btn(mid_btns, "▶ 재생", self.toggle_play, "Play.TButton", width=8)
-        self.play_btn.pack(side="left", padx=4)
-        btn(mid_btns, "1초 ▶", lambda: self.step(1.0)).pack(side="left", padx=2)
-        btn(mid_btns, "다음 구간 ▶|", lambda: self.jump_seg(1)).pack(side="left")
+        vb = ttk.Frame(tr, style="Panel.TFrame")
+        vb.pack(side="right")
+        self.view_btn = B(vb, lambda: self.view_pop.toggle(self.view_btn, up=True), "보기", "sliders", style="Flat.TButton",
+                          tip="재생 속도 · 프리뷰 화질 · 어둡게 보기")
+        self.view_btn.pack(side="right")
+        self.snd_btn = B(vb, self._toggle_sound, ic="sound", style="Icon.TButton", tip="소리 켜기/끄기")
+        self.snd_btn.pack(side="right", padx=px(4))
+        mb = ttk.Frame(tr, style="Panel.TFrame")
+        mb.pack()
+        for ic, cmd, tip in (("prev", lambda: self.jump_seg(-1), "이전 구간  (↑)"), ("back", lambda: self.step(-1.0), "1초 뒤로  (←)"),
+                             ("play", self.toggle_play, "재생 / 정지  (Space)"), ("fwd", lambda: self.step(1.0), "1초 앞으로  (→)"),
+                             ("next", lambda: self.jump_seg(1), "다음 구간  (↓)")):
+            b = B(mb, cmd, ic=ic, tip=tip, style="Play.TButton" if ic == "play" else "Icon.TButton", size=20)
+            b.pack(side="left", padx=px(8 if ic == "play" else 3))
+            if ic == "play":
+                self.play_btn = b
+        self.playing_icon = False
+        self.view_pop = ui.Popover(r, self._build_view_pop)
 
-        opt = ttk.Frame(tr, style="Panel.TFrame")
-        tr.bind("<Configure>", lambda e: self._flow_opts(e.width))
-        self.tr_parts = (self.time_lbl, mid_btns, opt)
-        self.opt_two = None
-        self.dark_var = tk.BooleanVar(value=bool(self.s.get("darken", True)))
-        self.skip_var = tk.BooleanVar(value=bool(self.s.get("skip_cut", False)))
-        self.sound_var = tk.BooleanVar(value=bool(self.s.get("sound", True)))
-        ttk.Checkbutton(opt, text="잘릴 부분 어둡게", variable=self.dark_var, takefocus=0,
-                        command=self._opt_changed).pack(side="left", padx=4)
-        ttk.Checkbutton(opt, text="잘릴 부분 건너뛰고 재생", variable=self.skip_var, takefocus=0,
-                        command=self._opt_changed).pack(side="left", padx=4)
-        ttk.Checkbutton(opt, text="소리", variable=self.sound_var, takefocus=0,
-                        command=self._opt_changed).pack(side="left", padx=4)
-        ttk.Label(opt, text="속도", style="Sub.TLabel").pack(side="left", padx=(10, 3))
-        self.speed_var = tk.StringVar(value=self.s.get("speed", "1x"))
-        cb = ttk.Combobox(opt, textvariable=self.speed_var, values=[k for k, _ in SPEEDS], state="readonly", width=5,
-                          takefocus=0)
-        cb.pack(side="left")
-        cb.bind("<<ComboboxSelected>>", lambda e: self._opt_changed(restart=True))
-        ttk.Label(opt, text="프리뷰 화질", style="Sub.TLabel").pack(side="left", padx=(10, 3))
-        self.pq_var = tk.StringVar(value=self.s.get("preview_q", "1/2"))
-        cb = ttk.Combobox(opt, textvariable=self.pq_var, values=[k for k, _ in PREVIEW_Q], state="readonly", width=5,
-                          takefocus=0)
-        cb.pack(side="left")
-        cb.bind("<<ComboboxSelected>>", lambda e: self._opt_changed(restart=True))
-
-        # 영상 목록 (위 또는 왼쪽 — 설정에서 바꿈) / 오른쪽 패널: 잘라낼 구간 + 내보내기
-        qp = ttk.Frame(body, style="Panel.TFrame", padding=(12, 8, 12, 6))
+        # ── 영상 목록 ──
+        qp = ttk.Frame(body, style="Panel.TFrame", padding=(px(10), px(9), px(6), px(6)))
         self.qpanel = qp
-        rp = ttk.Frame(right, style="Panel.TFrame", padding=(12, 8, 12, 10))
-        rp.pack(fill="both", expand=True)
         qh = ttk.Frame(qp, style="Panel.TFrame")
-        qh.pack(fill="x")
-        self.q_head = qh
-        ttk.Label(qh, text="영상 목록", style="Head.TLabel").grid(row=0, column=0, sticky="w")
+        qh.pack(fill="x", padx=(px(2), px(4)))
+        ttk.Label(qh, text="영상 목록", style="Head.TLabel").pack(side="left")
         self.q_lbl = ttk.Label(qh, text="", style="Sub.TLabel")
-        self.q_lbl.grid(row=0, column=1, sticky="w", padx=8)
-        self.q_hint = ttk.Label(qh, text="출력 칸 클릭 = 체크/해제 · Ctrl·Shift+클릭으로 여러 개 선택", style="Sub.TLabel")
-        qh.columnconfigure(2, weight=1)
-        self.q_rm = ttk.Frame(qh, style="Panel.TFrame")
-        for txt, cmd in (("선택 빼기", self.remove_item), ("완료 빼기", self.clear_done), ("모두 빼기", self.clear_all)):
-            btn(self.q_rm, txt, cmd, width=8).pack(side="left", padx=(0, 4))
-        self.q_view = ttk.Frame(qh, style="Panel.TFrame")
-        self.qview_btns = {}
-        for key, txt in (("simple", "간단히"), ("detail", "자세히")):
-            b = btn(self.q_view, txt, lambda k=key: self.set_qview(k), "QTab.TButton", width=6)
-            b.pack(side="left", padx=(0, 2))
-            self.qview_btns[key] = b
-        qf = ttk.Frame(qp, style="Panel.TFrame")
-        qf.pack(fill="both", expand=True, pady=(6, 0))
-        qcols = ("chk", "name", "len", "fmt", "state")
-        self.qtree = ttk.Treeview(qf, columns=qcols, show="headings", selectmode="extended", height=4)
-        for c, t, w in zip(qcols, ("출력", "파일", "길이", "형식", "상태"), (44, 260, 64, 170, 90)):
-            self.qtree.heading(c, text=t)
-            self.qtree.column(c, width=w, anchor="w" if c == "name" else "center", stretch=c == "name")
-        qsb = ttk.Scrollbar(qf, orient="vertical", command=self.qtree.yview)
-        self.qtree.configure(yscrollcommand=qsb.set)
-        self.qtree.pack(side="left", fill="both", expand=True)
-        qsb.pack(side="right", fill="y")
-        self.qtree.tag_configure("off", foreground="#6f7680")
-        self.qtree.tag_configure("done", foreground="#6fd3a3")
-        self.qtree.tag_configure("err", foreground="#ff7b85")
-        self.qtree.tag_configure("cur", font=FONT_B)
-        self.qtree.bind("<ButtonRelease-1>", self._qtree_click)
-        self.qtree.bind("<<TreeviewSelect>>", self._qtree_sel)
-        self.qtree.bind("<Delete>", lambda e: (self.remove_item(), "break")[1])
-        self.qtree.bind("<Control-a>", lambda e: (self.qtree.selection_set(self.qtree.get_children()), "break")[1])
-        self.page_rpw = None
-        rb = ttk.Frame(rp, style="Panel.TFrame")
-        rb.pack(fill="x")
-        ttk.Label(rb, text="잘라낼 구간", style="Head.TLabel").pack(side="left")
-        btn(rb, "모두 살리기", lambda: self.all_cut(False)).pack(side="right")
-        btn(rb, "모두 자르기", lambda: self.all_cut(True)).pack(side="right", padx=4)
-        btn(rb, "다시 찾기", self.redetect).pack(side="right")
-        self.sum_lbl = ttk.Label(rp, text="영상을 열면 자동으로 찾습니다.", style="Sub.TLabel", justify="left")
-        self.sum_lbl.pack(anchor="w", pady=(2, 6))
-        tf = ttk.Frame(rp, style="Panel.TFrame")
-        tf.pack(fill="both", expand=True)
-        cols = ("no", "kind", "start", "len", "act")
-        self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="browse", height=4)
-        for c, t, w in zip(cols, ("#", "종류", "시작", "길이", "처리"), (38, 84, 92, 64, 60)):
-            self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, anchor="center", stretch=c == "kind")
-        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        self.tree.tag_configure("keep", foreground="#6f7680")
-        for k, c in analyzer.KIND_COLORS.items():
-            self.tree.tag_configure("k_" + k, foreground=TEXT)
+        self.q_lbl.pack(side="left", padx=px(8))
+        B(qh, self._list_menu, ic="menu", style="Icon.TButton", tip="목록에서 빼기 · 간단히/자세히 보기").pack(side="right")
+        self.list_menu_at = qh
+        B(qh, self.open_file, "추가", "plus", tip="영상 추가  (Ctrl+O)  ·  창에 끌어다 놓아도 됩니다").pack(side="right", padx=px(4))
+        self.qtree = ui.FileList(qp, self._qtree_sel, self._qtree_check, self._want_thumb, self.remove_item, self._list_menu)
+        self.qtree.pack(fill="both", expand=True, pady=(px(7), 0))
+
+        # ── 오른쪽: 잘라낼 구간 / 크롭 구간 ──
+        rp = ttk.Frame(right, style="Panel.TFrame", padding=(px(12), px(9), px(10), px(10)))
+        rp.pack(fill="both", expand=True)
+        rt = ttk.Frame(rp, style="Panel.TFrame")
+        rt.pack(fill="x")
+        self.side_btns = {}
+        for key, txt, ic in (("cut", "잘라낼 구간", "cut"), ("crop", "크롭 구간", "crop")):
+            b = B(rt, lambda k=key: self.show_side(k), txt, ic, style="Tab.TButton", size=16)
+            b.pack(side="left", padx=(0, px(4)))
+            self.side_btns[key] = b
+        self.side = {}
+        pc = self.side["cut"] = ttk.Frame(rp, style="Panel.TFrame")
+        self.sum_lbl = ttk.Label(pc, text="영상을 열면 자동으로 찾습니다.", style="Sub.TLabel", justify="left")
+        self.sum_lbl.pack(anchor="w", pady=(px(8), px(6)))
+        cf = ttk.Frame(pc, style="Panel.TFrame")
+        cf.pack(side="bottom", fill="x", pady=(px(8), 0))
+        B(cf, lambda: self.all_cut(True), "모두 자르기", tip="찾은 구간을 전부 자르기로").pack(side="left")
+        B(cf, lambda: self.all_cut(False), "모두 살리기", tip="전부 살리기로 (자르지 않음)").pack(side="left", padx=px(5))
+        B(cf, self.redetect, "다시 찾기", "refresh", size=15, tip="지금 설정으로 처음부터 다시 찾기").pack(side="right")
+        self.tree = self._side_tree(pc, (("kind", "종류", 120), ("start", "시작", 78), ("len", "길이", 68), ("act", "처리", 58)))
+        self.tree.tag_configure("keep", foreground=ui.DIM)
         self.tree.bind("<<TreeviewSelect>>", self._tree_sel)
 
-        ex = ttk.LabelFrame(rp, text="내보내기 설정", padding=(10, 8))
-        ex.pack(fill="x", pady=(14, 0))
-        ex.grid_columnconfigure(1, weight=1)
-        ttk.Label(ex, text="방식", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
-        self.mode_var = tk.StringVar(value=dict(EXPORT_MODES).get(self.s.get("export_mode", "auto")))
-        ttk.Combobox(ex, textvariable=self.mode_var, values=[m[1] for m in EXPORT_MODES], state="readonly",
-                     takefocus=0).grid(row=0, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
-        ttk.Label(ex, text="화질", style="Panel.TLabel").grid(row=1, column=0, sticky="w")
-        qf = ttk.Frame(ex, style="Panel.TFrame")
-        qf.grid(row=1, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=2)
-        self.q_var = tk.IntVar(value=int(self.s.get("quality", 24)))
-        ttk.Spinbox(qf, from_=16, to=36, textvariable=self.q_var, width=5).pack(side="left")
-        ttk.Label(qf, text="낮을수록 좋음 (인코딩 때만)", style="Sub.TLabel").pack(side="left", padx=6)
-        ttk.Label(ex, text="출력 폴더", style="Panel.TLabel").grid(row=2, column=0, sticky="w")
-        self.dir_var = tk.StringVar(value=self.s.get("out_dir", ""))
-        ttk.Entry(ex, textvariable=self.dir_var).grid(row=2, column=1, sticky="ew", padx=(8, 4), pady=2)
-        btn(ex, "선택", self.pick_dir).grid(row=2, column=2)
-        ttk.Label(ex, text="비워두면 원본과 같은 폴더 · 파일 이름 뒤에 '_편집'", style="Sub.TLabel").grid(
-            row=3, column=1, columnspan=2, sticky="w", padx=(8, 0))
-        self.crop_var = tk.BooleanVar(value=bool(self.s.get("auto_crop", True)))
-        ttk.Checkbutton(ex, text="자동 크롭 (상태바·내비바·화면 밖 요소 자르고 가운데)", variable=self.crop_var,
-                        takefocus=0, command=self._crop_opt).grid(row=4, column=0, columnspan=3, sticky="w",
-                                                                   pady=(8, 0))
-        eb = ttk.Frame(ex, style="Panel.TFrame")
-        eb.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        self.one_btn = btn(eb, "지금 보는 영상만 내보내기", self.export_current)
-        self.one_btn.pack(side="left")
-        btn(eb, "원본 폴더로", lambda: self.dir_var.set("")).pack(side="right")
-        # 내보내기 설정은 항상 보이게: 아래부터 채우고 목록이 남는 공간을 씀
-        for w in (tf, ex):
-            w.pack_forget()
-        ex.pack(side="bottom", fill="x", pady=(8, 0))
-        tf.pack(fill="both", expand=True)
+        pk = self.side["crop"] = ttk.Frame(rp, style="Panel.TFrame")
+        self.crop_lbl = ttk.Label(pk, text="", style="Sub.TLabel", justify="left")
+        self.crop_lbl.pack(anchor="w", pady=(px(8), px(6)))
+        kf = ttk.Frame(pk, style="Panel.TFrame")
+        kf.pack(side="bottom", fill="x", pady=(px(8), 0))
+        for q, (txt, ic, cmd, tip) in enumerate((
+                ("구간 추가", "plus", self.crop_add_here, "빨간 선 위치부터 새 크롭 구간을 만듭니다\n(타임라인 크롭 줄을 끌어도 만들어집니다)"),
+                ("영역 그리기", "draw", self.toggle_crop_draw, "프리뷰에서 남길 영역을 정합니다  (C)"),
+                ("여기서 나누기", "split", self.crop_split_here, "고른 구간을 빨간 선 위치에서 둘로 나눕니다"),
+                ("켜기 / 끄기", "power", self.crop_toggle_sel, "고른 구간의 크롭을 켜거나 끕니다"),
+                ("구간 지우기", "trash", self.crop_delete_sel, "고른 크롭 구간을 없앱니다"),
+                ("모두 끄기", "x", self.crop_all_off, "이 영상의 크롭을 모두 끕니다"))):
+            B(kf, cmd, txt, ic, tip=tip, size=15).grid(row=q // 2, column=q % 2, sticky="ew", padx=(0, px(5)), pady=(0, px(5)))
+        kf.columnconfigure((0, 1), weight=1, uniform="k")
+        self.ctree = self._side_tree(pk, (("name", "구간", 88), ("start", "시작", 70), ("end", "끝", 70), ("size", "크기", 84),
+                                          ("on", "", 44)))
+        self.ctree.tag_configure("off", foreground=ui.DIM)
+        self.ctree.bind("<<TreeviewSelect>>", self._ctree_sel)
+        self.ctree.bind("<Double-Button-1>", lambda e: self.csel is not None and not self.crop_draw and self.toggle_crop_draw())
+        self.show_side("cut")
 
-        # 타임라인
+        # ── 타임라인 ──
         tlw = ttk.Frame(r, style="TFrame")
-        tlw.grid(row=2, column=0, sticky="ew")
+        tlw.grid(row=2, column=0, sticky="ew", pady=(px(5), 0))
         self.page_tl = tlw
-        tb = ttk.Frame(tlw, style="Panel.TFrame", padding=(10, 5))
-        tb.pack(fill="x", pady=(1, 0))
-        btn(tb, "－", lambda: self._zoom_center(1.5), width=3).pack(side="left")
-        btn(tb, "＋", lambda: self._zoom_center(1 / 1.5), width=3).pack(side="left", padx=2)
-        btn(tb, "전체 보기", lambda: self._set_view(0, self._dur())).pack(side="left")
-        ttk.Separator(tb, orient="vertical").pack(side="left", fill="y", padx=10)
-        self.toggle_btn = btn(tb, "자르기/살리기 (X)", self.toggle)
-        self.toggle_btn.pack(side="left")
-        btn(tb, "구간 삭제 (Del)", self.delete_seg).pack(side="left", padx=2)
-        btn(tb, "시작을 여기로 (I)", lambda: self.set_edge_here("start")).pack(side="left", padx=2)
-        btn(tb, "끝을 여기로 (O)", lambda: self.set_edge_here("end")).pack(side="left", padx=2)
-        btn(tb, "여기에 구간 추가 (A)", self.add_here).pack(side="left", padx=2)
-        ttk.Separator(tb, orient="vertical").pack(side="left", fill="y", padx=10)
-        self.crop_btn = btn(tb, "크롭 직접 지정", self.toggle_crop_draw)
-        self.crop_btn.pack(side="left")
-        btn(tb, "크롭 모두 끄기", self.crop_all_off).pack(side="left", padx=2)
-        lg = ttk.Frame(tb, style="Panel.TFrame")
-        lg.pack(side="right")
-        for k in ("start", "freeze", "wait", "blur", "ticket", "shade", "black", "end", "manual"):
-            tk.Label(lg, text="", bg=analyzer.KIND_COLORS[k], width=2, height=1, bd=0).pack(side="left", padx=(8, 3))
-            ttk.Label(lg, text=analyzer.KINDS[k], style="Sub.TLabel").pack(side="left")
+        tb = ttk.Frame(tlw, style="Panel.TFrame", padding=(px(10), px(5)))
+        tb.pack(fill="x")
 
-        self.tl = tk.Canvas(tlw, height=TL_H, bg=TL_BG, highlightthickness=0)
-        self.tl.pack(fill="x")
+        def sep():
+            ttk.Separator(tb, orient="vertical").pack(side="left", fill="y", padx=px(7), pady=px(4))
+        self.undo_btn = B(tb, self.undo, ic="undo", style="Icon.TButton", tip="실행 취소  (Ctrl+Z)")
+        self.undo_btn.pack(side="left")
+        self.redo_btn = B(tb, self.redo, ic="redo", style="Icon.TButton", tip="다시 실행  (Ctrl+Y)")
+        self.redo_btn.pack(side="left")
+        sep()
+        self.toggle_btn = B(tb, self.toggle, "자르기", "cut", style="Flat.TButton", tip="고른 구간을 자를지 살릴지 바꾸기  (X)")
+        self.toggle_btn.pack(side="left")
+        for txt, ic, cmd, tip in (("구간 추가", "plus", self.add_here, "빨간 선 위치에 잘라낼 구간 만들기  (A)"),
+                                  ("시작 맞춤", "in", lambda: self.set_edge_here("start"), "고른 구간의 시작을 빨간 선으로  (I)"),
+                                  ("끝 맞춤", "out", lambda: self.set_edge_here("end"), "고른 구간의 끝을 빨간 선으로  (O)"),
+                                  ("삭제", "trash", self.delete_seg, "고른 구간 표시 지우기  (Del)")):
+            B(tb, cmd, txt, ic, style="Flat.TButton", tip=tip).pack(side="left", padx=(px(2), 0))
+        sep()
+        self.crop_btn = B(tb, self.toggle_crop_draw, "크롭 영역", "crop", style="Flat.TButton",
+                          tip="프리뷰에서 남길 영역 정하기  (C)")
+        self.crop_btn.pack(side="left")
+        B(tb, self.crop_add_here, "크롭 구간 추가", "plus", style="Flat.TButton",
+          tip="빨간 선 위치부터 새 크롭 구간 만들기\n(크롭 줄을 끌어도 만들어집니다)").pack(side="left", padx=(px(2), 0))
+        B(tb, lambda: self._set_view(0, self._dur()), ic="fit", style="Icon.TButton", tip="전체 보기  (타임라인 두 번 클릭)").pack(
+            side="right")
+        B(tb, lambda: self._zoom_center(1 / 1.5), ic="plus", style="Icon.TButton", tip="확대  (휠 위로)").pack(side="right")
+        B(tb, lambda: self._zoom_center(1.5), ic="minus", style="Icon.TButton", tip="축소  (휠 아래로)").pack(side="right")
+        self.leg_btn = B(tb, lambda: self.leg_pop.toggle(self.leg_btn, up=True), "색 도움말", "palette", style="Flat.TButton",
+                         tip="타임라인 색이 무슨 뜻인지 보기")
+        self.leg_btn.pack(side="right", padx=px(8))
+        self.leg_pop = ui.Popover(r, self._build_legend)
+
+        tf = ttk.Frame(tlw, style="TFrame")
+        tf.pack(fill="x")
+        lab = tk.Canvas(tf, width=px(58), height=TL_H, bg=PANEL, highlightthickness=0)
+        lab.pack(side="left")
+        for y, ic, txt in ((LANE_Y + LANE_H / 2, "film", "영상"), (CROP_Y + CROP_H / 2, "crop", "크롭")):
+            if ic == "film":
+                lab.create_image(px(29), y - px(9), image=ui.icon(ic, SUB, 20))
+                lab.create_text(px(29), y + px(12), text=txt, fill=SUB, font=FONT_S)
+            else:
+                lab.create_image(px(15), y, image=ui.icon(ic, SUB, 15))
+                lab.create_text(px(39), y, text=txt, fill=SUB, font=FONT_S)
+        self.tl = tk.Canvas(tf, height=TL_H, bg=TL_BG, highlightthickness=0)
+        self.tl.pack(side="left", fill="x", expand=True)
         self.hbar = ttk.Scrollbar(tlw, orient="horizontal", command=self._scroll_view)
-        self.hbar.pack(fill="x")
+        self.hbar.pack(fill="x", padx=(px(58), 0))
         self.tl.bind("<Configure>", lambda e: self.draw_timeline())
         self.tl.bind("<ButtonPress-1>", self._tl_press)
         self.tl.bind("<B1-Motion>", self._tl_motion)
         self.tl.bind("<ButtonRelease-1>", self._tl_release)
         self.tl.bind("<Motion>", self._tl_hover)
-        self.tl.bind("<Double-Button-1>", lambda e: self._set_view(0, self._dur()))
+        self.tl.bind("<Double-Button-1>", self._tl_double)
         self.tl.bind("<ButtonPress-3>", self._r_press)
         self.tl.bind("<B3-Motion>", self._r_motion)
         self.tl.bind("<ButtonRelease-3>", self._r_release)
@@ -609,21 +539,24 @@ class App:
         self.tl.bind("<Button-4>", lambda e: self._zoom_at(e.x, 0.8))
         self.tl.bind("<Button-5>", lambda e: self._zoom_at(e.x, 1.25))
 
-        # 아래 상태줄
-        bot = ttk.Frame(r, style="Panel.TFrame", padding=(10, 5))
+        # ── 아래 상태줄 ──
+        bot = ttk.Frame(r, style="Panel.TFrame", padding=(px(12), px(5)))
         bot.grid(row=3, column=0, sticky="ew", pady=(1, 0))
-        self.status_lbl = ttk.Label(bot, text="준비", style="Panel.TLabel", width=70)
-        self.status_lbl.pack(side="left")
         self.cancel_btn = btn(bot, "중지", self.cancel, state="disabled")
         self.cancel_btn.pack(side="right")
         self.pause_btn = btn(bot, "일시정지", self.toggle_job_pause, state="disabled", width=9)
-        self.pause_btn.pack(side="right", padx=(0, 4))
-        self.prog = ttk.Progressbar(bot, maximum=1000)
-        self.prog.pack(side="right", fill="x", expand=True, padx=8)
+        self.pause_btn.pack(side="right", padx=(0, px(5)))
+        self.prog = ttk.Progressbar(bot, maximum=1000, length=px(260))
+        self.prog.pack(side="right", padx=px(12))
+        self.status_lbl = ttk.Label(bot, text="준비", style="Panel.TLabel", width=10)
+        self.status_lbl.pack(side="left", fill="x", expand=True)
 
+        self._build_export()
         self._apply_qpos()
         self.set_qview(self.s.get("queue_view", "detail"), save=False)
         self._build_fix_page(r)
+        self._snd_icon()
+        self._undo_btns()
 
         if TkinterDnD and DND_FILES:
             try:
@@ -634,9 +567,251 @@ class App:
         r.bind_all("<Key>", self._on_key)
         r.bind_all("<Control-o>", lambda e: self.open_file())
 
+    def _side_tree(self, parent, cols):
+        f = ttk.Frame(parent, style="Panel.TFrame")
+        f.pack(fill="both", expand=True)
+        first, rest = cols[0], cols[1:]
+        t = ttk.Treeview(f, columns=[c[0] for c in rest], show="tree headings", selectmode="browse", height=5)
+        t.heading("#0", text=" " + first[1], anchor="w")
+        t.column("#0", width=ui.px(first[2]), minwidth=ui.px(first[2] - 20), anchor="w")
+        for c, txt, w in rest:
+            t.heading(c, text=txt)
+            t.column(c, width=ui.px(w), minwidth=ui.px(w - 16), anchor="center", stretch=False)
+        ttk.Style().layout("Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+            ("Treeitem.image", {"side": "left", "sticky": ""}), ("Treeitem.text", {"sticky": "nswe"})]})])
+        ttk.Style().configure("Treeview.Item", padding=(ui.px(6), 0))
+        sb = ttk.Scrollbar(f, orient="vertical", command=t.yview)
+
+        def bar(lo, hi):                # 다 보이면 스크롤바 숨김
+            sb.set(lo, hi)
+            if float(lo) <= 0 and float(hi) >= 1:
+                sb.pack_forget()
+            elif not sb.winfo_ismapped():
+                sb.pack(side="right", fill="y", before=t)
+        t.configure(yscrollcommand=bar)
+        t.pack(side="left", fill="both", expand=True)
+        return t
+
+    def show_side(self, key):
+        self.side_now = key
+        for k, f in self.side.items():
+            f.pack_forget()
+            self.side_btns[k].configure(style="TabOn.TButton" if k == key else "Tab.TButton",
+                                        image=ui.icon({"cut": "cut", "crop": "crop"}[k], ACCENT if k == key else SUB, 16))
+        self.side[key].pack(fill="both", expand=True)
+
+    # ── 팝업들 ──
+    def _build_view_pop(self, f):
+        def row(i, txt, w):
+            ttk.Label(f, text=txt, style="Panel.TLabel").grid(row=i, column=0, sticky="w", padx=(0, ui.px(16)), pady=ui.px(5))
+            w.grid(row=i, column=1, sticky="w")
+        row(0, "재생 속도", ui.segmented(f, self.speed_var, [k for k, _ in SPEEDS], lambda: self._opt_changed(restart=True)))
+        row(1, "프리뷰 화질", ui.segmented(f, self.pq_var, [k for k, _ in PREVIEW_Q], lambda: self._opt_changed(restart=True)))
+        for i, (txt, v) in enumerate((("잘릴 부분 어둡게 보기", self.dark_var), ("잘릴 부분 건너뛰고 재생", self.skip_var))):
+            ttk.Checkbutton(f, text=txt, variable=v, takefocus=0, command=self._opt_changed).grid(
+                row=2 + i, column=0, columnspan=2, sticky="w", pady=(ui.px(6), 0))
+
+    LEGEND = (("start", "라이브 시작 전 대기"), ("freeze", "렉 걸려 멈춘 부분"), ("wait", "길게 멈춘 대기 화면"),
+              ("blur", "흐리게 가려진 부분"), ("ticket", "티켓 쇼 초대 화면"), ("shade", "알림창을 내린 부분"),
+              ("black", "까만 화면"), ("end", "라이브가 끝난 뒤"), ("manual", "직접 추가한 구간"))
+
+    def _build_legend(self, f):
+        px = ui.px
+        ttk.Label(f, text="타임라인 색 도움말", style="Head.TLabel").grid(row=0, column=0, columnspan=4, sticky="w",
+                                                                  pady=(0, px(8)))
+
+        def line(row, col, img, name, desc):
+            ttk.Label(f, image=img, style="Panel.TLabel").grid(row=row, column=col, padx=(0, px(8)), pady=px(4))
+            ttk.Label(f, text=name, style="Panel.TLabel").grid(row=row, column=col + 1, sticky="w", padx=(0, px(14)))
+            ttk.Label(f, text=desc, style="Sub.TLabel").grid(row=row, column=col + 2, sticky="w")
+        for i, (k, desc) in enumerate(self.LEGEND):
+            line(1 + i, 0, ui.chip(analyzer.KIND_COLORS[k], 16, 16), analyzer.KINDS[k], desc)
+        n = 1 + len(self.LEGEND)
+        ttk.Separator(f).grid(row=n, column=0, columnspan=4, sticky="ew", pady=px(8))
+        for i, (img, name, desc) in enumerate((
+                (ui.chip("#ffffff", 16, 16, dash=True), "점선 테두리", "살리기로 둔 구간 (자르지 않음)"),
+                (ui.chip(CROP_COLS[0], 16, 16), "크롭 줄", "구간마다 번호와 색이 다름"),
+                (ui.chip("#2b8a5d", 16, 8), "맨 아래 초록", "저장될 부분"),
+                (ui.chip("#5a2a30", 16, 8), "맨 아래 빨강", "잘려 나갈 부분"))):
+            line(n + 1 + i, 0, img, name, desc)
+
+    def _build_export(self):
+        self.exp_pop = ui.Popover(self.root, self._export_body)
+
+    def _export_body(self, f):
+        px = ui.px
+        f.columnconfigure(1, weight=1)
+        ttk.Label(f, text="내보내기", style="Head.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, px(8)))
+
+        def lab(i, t):
+            ttk.Label(f, text=t, style="Panel.TLabel").grid(row=i, column=0, sticky="nw", padx=(0, px(14)), pady=px(7))
+        lab(1, "방식")
+        mf = ttk.Frame(f, style="Panel.TFrame")
+        mf.grid(row=1, column=1, columnspan=2, sticky="w", pady=px(3))
+        for _, t in EXPORT_MODES:
+            ttk.Radiobutton(mf, text=t, value=t, variable=self.mode_var, takefocus=0).pack(anchor="w")
+        lab(2, "화질")
+        qf = ttk.Frame(f, style="Panel.TFrame")
+        qf.grid(row=2, column=1, columnspan=2, sticky="w", pady=px(4))
+        ttk.Spinbox(qf, from_=16, to=36, textvariable=self.q_var, width=5).pack(side="left")
+        ttk.Label(qf, text="숫자가 낮을수록 화질이 좋고 용량이 커짐 (인코딩 때만)", style="Sub.TLabel").pack(side="left", padx=px(8))
+        lab(3, "저장 폴더")
+        ttk.Entry(f, textvariable=self.dir_var, width=36).grid(row=3, column=1, sticky="ew", pady=px(4))
+        ui.button(f, self.pick_dir, "선택", "folder", size=16).grid(row=3, column=2, padx=(px(6), 0))
+        df = ttk.Frame(f, style="Panel.TFrame")
+        df.grid(row=4, column=1, columnspan=2, sticky="ew")
+        ttk.Label(df, text="비워 두면 원본과 같은 폴더 · 이름 뒤에 '_편집'", style="Sub.TLabel").pack(side="left")
+        ui.button(df, lambda: self.dir_var.set(""), "비우기", style="QTab.TButton").pack(side="right")
+        lab(5, "크롭")
+        ttk.Checkbutton(f, text="크롭 구간 적용 (상태바·내비바 자르고 가운데로)", variable=self.crop_var, takefocus=0,
+                        command=self._crop_opt).grid(row=5, column=1, columnspan=2, sticky="w", pady=px(4))
+        ttk.Separator(f).grid(row=6, column=0, columnspan=3, sticky="ew", pady=px(12))
+        bf = ttk.Frame(f, style="Panel.TFrame")
+        bf.grid(row=7, column=0, columnspan=3, sticky="ew")
+        self.one_btn = ui.button(bf, lambda: (self.exp_pop.hide(), self.export_current()), "지금 보는 영상만")
+        self.one_btn.pack(side="left")
+        self.all_btn = ui.button(bf, lambda: (self.exp_pop.hide(), self.export_all()), "체크한 영상 모두", "export",
+                                 style="Accent.TButton")
+        self.all_btn.pack(side="right")
+
+    def open_export(self):
+        self.exp_pop.toggle(self.export_btn)
+
+    def open_more(self):
+        m = ui.dark_menu(self.root)
+        m.add_command(label="변환 기록", command=self.open_log)
+        m.add_command(label=f"오류 기록 ({self.err_new})" if self.err_new else "오류 기록", command=self.open_errlog)
+        m.add_separator()
+        m.add_command(label="업데이트 확인", command=lambda: UpdateDialog(self))
+        m.add_command(label="설정", command=lambda: SettingsDialog(self))
+        self._drop(m, self.more_btn)
+
+    def _drop(self, m, w):
+        try:
+            m.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height() + 4)
+        finally:
+            m.grab_release()
+
+    def _list_menu(self, e=None):
+        m = ui.dark_menu(self.root)
+        n = len(self.qtree.selection())
+        m.add_command(label=f"선택한 영상 빼기 ({n}개)", command=self.remove_item, state="normal" if n else "disabled")
+        m.add_command(label="완료된 영상 빼기", command=self.clear_done)
+        m.add_command(label="모두 빼기", command=self.clear_all)
+        m.add_separator()
+        m.add_command(label="모두 체크", command=lambda: self._check_all(True))
+        m.add_command(label="모두 체크 해제", command=lambda: self._check_all(False))
+        m.add_separator()
+        simple = self.s.get("queue_view", "detail") == "simple"
+        m.add_command(label="자세히 보기 (그림 있음)" if simple else "간단히 보기 (한 줄씩)",
+                      command=lambda: self.set_qview("detail" if simple else "simple"))
+        if e is not None:
+            m.tk_popup(e.x_root, e.y_root)
+            m.grab_release()
+        else:
+            self._drop(m, self.list_menu_at)
+
+    def _check_all(self, on):
+        for it in self.items:
+            it["include"] = on
+            self._qrow(it)
+        self._save_queue()
+
+    def _toggle_sound(self):
+        self.sound_var.set(not self.sound_var.get())
+        self._snd_icon()
+        self._opt_changed(restart=True)
+
+    def _snd_icon(self):
+        on = self.sound_var.get()
+        ui.set_icon(self.snd_btn, "sound" if on else "mute", TEXT if on else ui.DIM)
+
+    def _play_icon(self, playing):
+        if playing != self.playing_icon:
+            self.playing_icon = playing
+            ui.set_icon(self.play_btn, "pause" if playing else "play", size=20)
+
+    # ── 목록 그림 (보이는 것만 차례로) ──
+    def _want_thumb(self, path):
+        with self.aw_lock:
+            self.th_queue.append(path)
+            if self.th_run:
+                return
+            self.th_run = True
+        threading.Thread(target=self._thumb_loop, daemon=True).start()
+
+    def _thumb_loop(self):
+        while True:
+            with self.aw_lock:
+                if not self.th_queue:
+                    self.th_run = False
+                    return
+                path = self.th_queue.pop(0)
+            it = self._item(path)
+            if not it or it["state"] == "missing":
+                continue
+            im = None
+            try:
+                fn = analyzer.cache_path(path, 0)[:-4] + ".jpg"
+                if os.path.isfile(fn):
+                    im = Image.open(fn).convert("RGB")
+                else:
+                    im = fftools.frame_at(path, (it.get("dur") or 60) * 0.3, width=240) or fftools.frame_at(path, 0.5, width=240)
+                    if im:
+                        im.save(fn, quality=80)
+            except Exception:
+                pass
+            if im is not None:
+                self.post("thumb", path, im)
+
+    # ── 실행 취소 ──
+    def _note(self):
+        """바뀐 뒤마다 불러 이전 모습을 쌓아 둠"""
+        if self.analysis is None:
+            return
+        cur = json.dumps([self.segs, (self.crop or {}).get("segs")])
+        if self.snap is not None and cur != self.snap:
+            self.undo_st = (self.undo_st + [self.snap])[-60:]
+            self.redo_st = []
+        self.snap = cur
+        self._undo_btns()
+
+    def _undo_reset(self):
+        self.undo_st, self.redo_st, self.snap = [], [], None
+        self._note()
+        self._undo_btns()
+
+    def _undo_btns(self):
+        for b, st, ic in ((self.undo_btn, self.undo_st, "undo"), (self.redo_btn, self.redo_st, "redo")):
+            b.config(state="normal" if st else "disabled")
+            ui.set_icon(b, ic, TEXT if st else ui.DIM)
+
+    def undo(self):
+        self._time_travel(self.undo_st, self.redo_st, "되돌렸습니다.")
+
+    def redo(self):
+        self._time_travel(self.redo_st, self.undo_st, "다시 실행했습니다.")
+
+    def _time_travel(self, src, dst, msg):
+        if not src or self.analysis is None or self.drag or self.pv_drag:
+            return
+        dst.append(self.snap)
+        self.snap = src.pop()
+        self.segs, cs = json.loads(self.snap)
+        if cs is not None and self.crop is not None:
+            self.crop["segs"] = cs
+        self.csel = None
+        self.sel = None if not self.segs else min(self.sel or 0, len(self.segs) - 1)
+        self._save_state()
+        self._save_crop()
+        self.refresh()
+        self.show_at(self.t)
+        self._undo_btns()
+        self.status(msg)
+
     def _apply_qpos(self, pos=None):
         """영상 목록을 위(가로로 넓게) 또는 왼쪽(세로로 길게)에"""
-        pos = pos or self.s.get("queue_pos", "top")
+        pos = pos or self.s.get("queue_pos", "left")
         old = getattr(self, "outer", None)
         if old is not None:
             for w in (self.qpanel, self.page_midpw):
@@ -653,31 +828,13 @@ class App:
         self.qpanel.lift()
         self.page_midpw.lift()
         self.outer = o
-        # 위: 한 줄에 모두 (목록이 넓게 보이게) / 왼쪽: 폭이 좁으니 두 줄로
-        if pos == "top":
-            self.q_hint.grid(row=0, column=2, sticky="w", padx=8)
-            self.q_rm.grid(row=0, column=3, columnspan=1, sticky="e", pady=0)
-            self.q_view.grid(row=0, column=4, columnspan=1, sticky="e", padx=(8, 0), pady=0)
-        else:
-            self.q_hint.grid_remove()
-            self.q_view.grid(row=1, column=0, columnspan=5, sticky="w", padx=0, pady=(5, 0))
-            self.q_rm.grid(row=2, column=0, columnspan=5, sticky="w", pady=(5, 0))
         if old is not None:
             self.root.after(80, self._fit_panels)
 
     def set_qview(self, mode, save=True):
-        """목록 보기: 자세히(길이·형식까지) / 간단히(이름·상태만, 더 많이 보임)"""
+        """목록 보기: 자세히(그림·두 줄 이름) / 간단히(한 줄씩, 더 많이 보임)"""
         mode = "simple" if mode == "simple" else "detail"
-        self.qtree.configure(displaycolumns=("chk", "name", "state") if mode == "simple" else "#all")
-        st = ttk.Style()
-        try:
-            rh = int(st.lookup("Treeview", "rowheight") or 24)
-        except Exception:
-            rh = 24
-        st.configure("Simple.Treeview", rowheight=max(18, rh - 6))
-        self.qtree.configure(style="Simple.Treeview" if mode == "simple" else "Treeview")
-        for k, b in self.qview_btns.items():
-            b.config(style="QTabOn.TButton" if k == mode else "QTab.TButton")
+        self.qtree.set_mode(mode)
         if save:
             self.s["queue_view"] = mode
             self._save_settings_only()
@@ -708,6 +865,7 @@ class App:
     def _crop_opt(self):
         self.s["auto_crop"] = self.crop_var.get()
         self._save_settings_only()
+        self._crop_refresh()
         self.draw_timeline()
         if self.last_img is not None and not self.player.playing:
             self._render(self.last_img, self.t)
@@ -730,22 +888,8 @@ class App:
         if self.path and self.analysis and self.crop:
             self.crop["edited"] = True          # 손댄 크롭은 버전이 바뀌어도 다시 계산하지 않음
             layout.save(self.path, int(self.analysis.fps), self.crop)
-
-    def _flow_opts(self, width):
-        """재생 버튼 옆 옵션: 폭이 넉넉하면 한 줄, 좁으면 아래 줄로 (안 보이는 일 없게)"""
-        a, b, opt = self.tr_parts
-        two = a.winfo_reqwidth() + b.winfo_reqwidth() + opt.winfo_reqwidth() + 50 > width
-        if two == self.opt_two:
-            return
-        self.opt_two = two
-        for w in self.tr_parts:
-            w.pack_forget()
-        if two:
-            opt.pack(side="bottom", anchor="w", pady=(5, 0))
-        a.pack(side="left")
-        b.pack(side="left", padx=(10, 0))
-        if not two:
-            opt.pack(side="right")
+        self._crop_refresh()
+        self._note()
 
     def _saved_sash(self, pos, total):
         """직접 끌어서 맞춘 목록 크기 (창 크기 대비 비율로 기억)"""
@@ -753,7 +897,7 @@ class App:
         return int(total * r) if isinstance(r, (int, float)) and 0.08 < r < 0.8 else None
 
     def _keep_sash(self, _e=None):
-        top = self.s.get("queue_pos", "top") == "top"
+        top = self.s.get("queue_pos", "left") == "top"
         total = self.outer.winfo_height() if top else self.outer.winfo_width()
         if total > 300:
             self.s["sash_top" if top else "sash_left"] = round(self.outer.sashpos(0) / total, 3)
@@ -764,21 +908,21 @@ class App:
             self.root.update_idletasks()
             sc = float(self.root.tk.call("tk", "scaling")) / 1.333
             tw = self.page_midpw.winfo_width()
-            want = int(min(tw * 0.42, max(430 * sc, tw * 0.28)))
+            want = int(min(tw * 0.42, max(385 * sc, tw * 0.22)))
             if tw > 200:
                 self.page_midpw.sashpos(0, tw - want)
             o = self.outer
-            if self.s.get("queue_pos", "top") == "top":
+            if self.s.get("queue_pos", "left") == "top":
                 oh = o.winfo_height()
                 if oh > 300:
                     o.sashpos(0, self._saved_sash("top", oh) or int(min(oh * 0.4, max(190 * sc, oh * 0.27))))
             else:
                 ow = o.winfo_width()
                 if ow > 600:
-                    o.sashpos(0, self._saved_sash("left", ow) or int(min(ow * 0.3, max(330 * sc, ow * 0.2))))
+                    o.sashpos(0, self._saved_sash("left", ow) or int(min(ow * 0.3, max(330 * sc, ow * 0.21))))
                     self.root.update_idletasks()
                     tw = self.page_midpw.winfo_width()
-                    want = int(min(tw * 0.42, max(430 * sc, tw * 0.3)))
+                    want = int(min(tw * 0.42, max(385 * sc, tw * 0.25)))
                     if tw > 200:
                         self.page_midpw.sashpos(0, tw - want)
         except Exception:
@@ -830,7 +974,7 @@ class App:
         cf = ttk.Frame(pg, style="Panel.TFrame")
         cf.pack(fill="x", pady=(14, 0))
         self.fix_add_var = tk.BooleanVar(value=bool(self.s.get("repair_add", True)))
-        ttk.Checkbutton(cf, text="복구한 영상을 '자르기·인코딩' 목록에 자동으로 추가", variable=self.fix_add_var,
+        ttk.Checkbutton(cf, text="복구한 영상을 '편집' 목록에 자동으로 추가", variable=self.fix_add_var,
                         takefocus=0).pack(side="left")
         self.fix_btn = btn(cf, "복구 시작", self.start_repair, "Accent.TButton")
         self.fix_btn.pack(side="right")
@@ -1027,7 +1171,9 @@ class App:
                 w.reload()
         elif kind == "errlog":
             self.err_new += 1
-            self.err_btn.config(text=f"오류 기록 ({self.err_new})", style="Accent.TButton")
+            self.err_btn.config(text=f"오류 기록 ({self.err_new})")
+            if not self.err_btn.winfo_ismapped():
+                self.err_btn.pack(side="right", padx=(0, ui.px(6)), after=self.more_btn)
         elif kind == "batch_done":
             self._batch_done(m[1], m[2])
         elif kind == "fix":
@@ -1040,11 +1186,13 @@ class App:
                     self.ftree.set(b["path"], "state", m[2])
         elif kind == "crop":
             if m[1] == self.path:
-                self.crop = m[2]
+                self.crop, self.csel = m[2], None
+                self._crop_refresh()
+                self._undo_reset()
                 self.draw_timeline()
                 n = len(layout.active_segs(self.crop))
                 if n:
-                    self.status(f"자동 크롭 구간 {n}개를 찾았습니다. 타임라인 파란 줄을 클릭하면 구간별로 켜고 끕니다.")
+                    self.status(f"자동 크롭 구간 {n}개를 찾았습니다. 오른쪽 '크롭 구간'에서 고치거나 더할 수 있습니다.")
                 if self.last_img is not None and not self.player.playing:
                     self._render(self.last_img, self.t)
         elif kind == "fixerr":
@@ -1056,9 +1204,12 @@ class App:
             self.status(f"복구 {'중지' if cancelled else '끝'} — 성공 {len(done)}개")
             if done and add:
                 self.add_files(done, select=False)
-                self.status(f"복구 끝 — {len(done)}개를 '자르기·인코딩' 목록에 추가했습니다.")
+                self.status(f"복구 끝 — {len(done)}개를 '편집' 목록에 추가했습니다.")
+        elif kind == "thumb":
+            self.qtree.set_thumb(m[1], m[2])
         elif kind == "upd":
             self.upd_btn.config(text=m[1])
+            self.upd_btn.pack(side="right", padx=(0, ui.px(6)), after=self.more_btn)
 
     def _alert(self, msg):
         """오류 창 — 창이 떠 있는 동안에도 진행 표시·저장이 멈추지 않게 따로 띄움"""
@@ -1069,6 +1220,7 @@ class App:
         st = "disabled" if b else "normal"
         self.export_btn.config(state=st)
         self.one_btn.config(state=st)
+        self.all_btn.config(state=st)
         self.fix_btn.config(state=st)
         self.pause_btn.config(state="normal" if b else "disabled", text="일시정지")
         self.cancel_btn.config(state="normal" if b else ("normal" if self.fg_job else "disabled"))
@@ -1076,8 +1228,10 @@ class App:
 
     def _update_export_btn(self):
         n = sum(1 for it in self.items if it["include"] and it["state"] == "paused")
-        self.export_btn.config(text=f"이어서 내보내기 ({n}개 멈춤)" if n and not self.exporting
-                               else "체크한 영상 모두 내보내기")
+        go = n and not self.exporting
+        self.export_btn.config(text=f" 이어서 내보내기 ({n})" if go else " 내보내기")
+        on = sum(1 for it in self.items if it["include"])
+        self.all_btn.config(text=f" 이어서 내보내기 ({n}개 멈춤)" if go else f" 체크한 영상 {on}개 내보내기")
 
     def _dur(self):
         return self.info["duration"] if self.info else 1.0
@@ -1170,8 +1324,7 @@ class App:
             added.append(it)
             self.s["last_dir"] = os.path.dirname(p)
         for it in added:
-            self.qtree.insert("", "end", iid=it["path"], values=("", "", "", ""))
-            self._qrow(it)
+            self._qrow(it, new=True)
             if it["state"] != "missing":
                 self._want_len(it["path"])
             if it["state"] == "wait":
@@ -1228,8 +1381,8 @@ class App:
         except Exception:
             self.post("item", path, {"fmt": "읽을 수 없음"})
 
-    def _qrow(self, it):
-        if not self.qtree.exists(it["path"]):
+    def _qrow(self, it, new=False):
+        if not new and not self.qtree.exists(it["path"]):
             return
         st = it["state"]
         if st == "wait":
@@ -1248,19 +1401,11 @@ class App:
             txt = "파일 없음"
         else:
             txt = "오류"
-        tags = []
-        if not it["include"]:
-            tags.append("off")
-        if st == "done":
-            tags.append("done")
-        if st in ("error", "missing"):
-            tags.append("err")
-        if it["path"] == self.path:
-            tags.append("cur")
-        name = os.path.basename(it["path"])
-        self.qtree.item(it["path"], tags=tags, values=(
-            "✔" if it["include"] else "—", ("▶ " if it["path"] == self.path else "") + name,
-            fftools.fmt_time(it["dur"]) if it.get("dur") else "", it.get("fmt", ""), txt))
+        tag = {"done": "done", "error": "err", "missing": "err", "analyzing": "busy", "exporting": "busy",
+               "paused": "new"}.get(st, "new" if txt == "미확인" else "")
+        self.qtree.put(it["path"], name=os.path.basename(it["path"]), on=it["include"], cur=it["path"] == self.path,
+                       state=txt, tag=tag, pct=it.get("pct", 0) if tag == "busy" else 0, info=it.get("fmt", ""),
+                       len=fftools.fmt_time(it["dur"]) if it.get("dur") else "")
         if not self.cnt_due:            # 개수 표시는 몰아서 한 번만 (수백 개일 때 느려지지 않게)
             self.cnt_due = True
             self.root.after(60, self._count_row)
@@ -1268,14 +1413,12 @@ class App:
     def _count_row(self):
         self.cnt_due = False
         n_on = sum(1 for x in self.items if x["include"])
-        self.q_lbl.config(text=f"{len(self.items)}개 · 출력 체크 {n_on}개")
+        self.q_lbl.config(text=f"{n_on}/{len(self.items)}개 체크" if self.items else "")
         self._update_export_btn()
 
-    def _qtree_click(self, e):
-        if self.qtree.identify_region(e.x, e.y) != "cell" or self.qtree.identify_column(e.x) != "#1":
-            return
-        row = self.qtree.identify_row(e.y)
-        it = self._item(row)
+    def _qtree_check(self, path):
+        """체크 = 내보낼 영상"""
+        it = self._item(path)
         if it:
             it["include"] = not it["include"]
             self._qrow(it)
@@ -1381,7 +1524,12 @@ class App:
         self.pv.itemconfig(self.pv_msg, state="normal")
         for it in (self.pv_badge_bg, self.pv_badge, self.pv_frame):
             self.pv.itemconfig(it, state="hidden")
-        self.file_lbl.config(text="영상 파일을 추가하거나 이 창에 끌어다 놓으세요. (여러 개 가능)", foreground=SUB)
+        self.file_lbl.config(text="")
+        self.file_sub.config(text="")
+        self.crop_draw = False
+        self.cropbar.place_forget()
+        self._crop_refresh()
+        self._undo_reset()
         self.sum_lbl.config(text="")
         self.refresh()
         self._update_time()
@@ -1457,7 +1605,14 @@ class App:
         self.last_img = None
         self.refresh()
         self.sum_lbl.config(text="분석 중...")
-        self.file_lbl.config(text=os.path.basename(path), foreground=TEXT)
+        self.file_lbl.config(text=os.path.basename(path))
+        self.file_sub.config(text="")
+        self.crop_draw = False
+        self.pv_drag = None
+        self.csel = None
+        self.cropbar.place_forget()
+        self._crop_refresh()
+        self._undo_reset()
         if self.qtree.selection() != (path,):
             self.qtree.selection_set(path)
         self.qtree.see(path)
@@ -1508,9 +1663,7 @@ class App:
         self.info = info
         self.view = (0.0, info["duration"])
         codec = info["vcodec"].upper() + (" 10bit" if info.get("ten_bit") else "")
-        self.file_lbl.config(text=f"{os.path.basename(self.path)}   ·   {codec} {info['width']}x{info['height']}"
-                                  f"   ·   {info.get('fps', 0):.0f}fps   ·   {fftools.fmt_time(info['duration'])}",
-                             foreground=TEXT)
+        self.file_sub.config(text=f"{codec}  ·  {info['width']}x{info['height']}  ·  {info.get('fps', 0):.0f}fps")
         self.pv.itemconfig(self.pv_msg, state="hidden")
         self.draw_timeline()
         self.show_at(0.0)
@@ -1530,7 +1683,8 @@ class App:
         if self.info is None:
             self._on_probed(path, info)
         self.info, self.analysis, self.segs = info, a, segs
-        self.crop = None
+        self.crop = self.csel = None
+        self._undo_reset()
         self._load_crop(path, info, a)
         if it:
             it["reviewed"] = True
@@ -1594,7 +1748,7 @@ class App:
 
     def _render(self, img, t):
         self.last_img = img
-        rect = self._crop_rect(t)
+        rect = self._draw_rect() if self.crop_draw else self._crop_rect(t)
         if rect and self.crop and not self.crop_draw:
             # 저장될 모습: 잘라낸 부분을 크기 그대로 가운데, 나머지 검은색
             fx, fy = img.size[0] / self.crop["W"], img.size[1] / self.crop["H"]
@@ -1609,9 +1763,16 @@ class App:
         sc = min(cw / iw, ch / ih)
         dw, dh = max(2, int(iw * sc)), max(2, int(ih * sc))
         im = img.resize((dw, dh), Image.BILINEAR) if (dw, dh) != (iw, ih) else img
-        seg = self.cut_at(t) if self.dark_var.get() else None
+        seg = self.cut_at(t) if self.dark_var.get() and not self.crop_draw else None
         if seg is not None:
             im = ImageEnhance.Brightness(im).enhance(0.32)
+        if self.crop_draw and rect:              # 남길 영역만 밝게
+            W0, H0 = self._crop_wh()
+            bx = (int(rect[0] / W0 * dw), int(rect[1] / H0 * dh), int((rect[0] + rect[2]) / W0 * dw),
+                  int((rect[1] + rect[3]) / H0 * dh))
+            keep = im.crop(bx)
+            im = ImageEnhance.Brightness(im).enhance(0.35)
+            im.paste(keep, bx[:2])
         if self.photo is not None and (self.photo.width(), self.photo.height()) == (dw, dh):
             self.photo.paste(im)
         else:
@@ -1619,22 +1780,9 @@ class App:
             self.pv.itemconfig(self.pv_img, image=self.photo)
         x0, y0 = (cw - dw) / 2, (ch - dh) / 2
         self.pv_geom = (x0, y0, dw, dh)
-        if self.crop_draw:
-            seg = None
-            self.pv.coords(self.pv_hint, cw / 2, 10)
-            self.pv.itemconfig(self.pv_hint, state="normal",
-                               text="남길 영역을 마우스로 그리세요  (다시 누르면 취소: '크롭 직접 지정')")
-            if rect and self.draw_start is None:
-                W0, H0 = self._crop_wh()
-                x, y, w, h = rect
-                self.pv.coords(self.pv_sel, x0 + x / W0 * dw, y0 + y / H0 * dh,
-                               x0 + (x + w) / W0 * dw, y0 + (y + h) / H0 * dh)
-                self.pv.itemconfig(self.pv_sel, state="normal")
-            self.pv.tag_raise(self.pv_sel)
-            self.pv.tag_raise(self.pv_hint)
-        else:
-            self.pv.itemconfig(self.pv_hint, state="hidden")
-            self.pv.itemconfig(self.pv_sel, state="hidden")
+        self.pv.delete("cropui")
+        if self.crop_draw and rect:
+            self._draw_handles(rect)
         st = "normal" if seg is not None else "hidden"
         if seg is not None:
             txt = f"  ✂ 잘릴 구간 · {analyzer.KINDS.get(seg['kind'], seg['kind'])}  "
@@ -1655,85 +1803,307 @@ class App:
             return self.crop["W"], self.crop["H"]
         return self.info.get("disp_w") or self.info["width"], self.info.get("disp_h") or self.info["height"]
 
+    def _real(self, sg):
+        """크롭 줄에 보일 구간인지 (자동으로 '전체 화면'이라 판단한 곳은 숨김, 직접 만든 것은 보임)"""
+        return bool(sg.get("manual")) or not layout._is_full(sg["rect"], self.crop["W"], self.crop["H"])
+
+    def _crop_vis(self):
+        return [g for g in self._crop_segs() if self._real(g)]
+
+    def _crop_at(self, t):
+        return next((g for g in self._crop_vis() if g["start"] <= t < g["end"]), None)
+
+    def _draw_rect(self):
+        """그리는 중인 영역 (없으면 화면 전체)"""
+        if self.pv_drag and self.pv_drag.get("rect"):
+            return self.pv_drag["rect"]
+        g = self._crop_at(self.t) if self.crop else None
+        W0, H0 = self._crop_wh()
+        return list(g["rect"]) if g else [0, 0, W0 // 2 * 2, H0 // 2 * 2]
+
     def toggle_crop_draw(self):
         if not self.info or self.analysis is None:
             messagebox.showinfo(APP_NAME, "영상 분석이 끝난 뒤 지정할 수 있습니다.")
             return
         self.pause()
         self.crop_draw = not self.crop_draw
-        self.draw_start = None
-        if not self.crop_draw:
-            self.crop_target = None
-        self.crop_btn.config(text="크롭 지정 취소" if self.crop_draw else "크롭 직접 지정")
+        self.pv_drag = None
+        self.crop_btn.config(style="On.TButton" if self.crop_draw else "Flat.TButton",
+                             image=ui.icon("crop", ACCENT if self.crop_draw else TEXT))
+        t = self.t
         if self.crop_draw:
-            self.status("프리뷰 화면에서 남길 영역(영상+블러)을 마우스로 끌어 그리세요. 그 밖은 검은색이 됩니다.")
-        self.show_at(self.t)
+            if self.crop is None:
+                W0, H0 = self._crop_wh()
+                self.crop = {"W": W0, "H": H0, "segs": []}
+            g = self.csel
+            if g is not None and not g["start"] <= t < g["end"] and self._crop_at(t) is None:
+                t = g["start"]
+            self.show_side("crop")
+            self._crop_pick(self._crop_at(t), move=False)
+            self.cropbar.place(relx=0.5, y=ui.px(10), anchor="n")
+            self._cropbar_text()
+            self.status("프리뷰에서 테두리를 끌어 맞추거나 새로 그리세요. 밝은 부분만 남고 나머지는 검은색이 됩니다. (끝나면 Enter)")
+        else:
+            self.cropbar.place_forget()
+            self.pv.config(cursor="arrow")
+        self.show_at(t)
+        if self.last_img is not None:
+            self._render(self.last_img, t)
+
+    def _cropbar_text(self):
+        g = self._crop_at(self.t)
+        x, y, w, h = self._draw_rect()
+        if g is not None:
+            k = self._crop_vis().index(g) + 1
+            txt = f"크롭 {k}   {fftools.fmt_time(g['start'])} ~ {fftools.fmt_time(g['end'])}   ·   {w}x{h}"
+        else:
+            txt = "남길 영역을 끌어 그리세요"
+        if self.cropbar_lbl.cget("text") != txt:
+            self.cropbar_lbl.config(text=txt)
+
+    def _draw_handles(self, rect):
+        x0, y0, dw, dh = self.pv_geom
+        W0, H0 = self._crop_wh()
+        a, b = x0 + rect[0] / W0 * dw, y0 + rect[1] / H0 * dh
+        c, d = x0 + (rect[0] + rect[2]) / W0 * dw, y0 + (rect[1] + rect[3]) / H0 * dh
+        cv, r = self.pv, ui.px(5)
+        cv.create_rectangle(a, b, c, d, outline=ACCENT, width=2, tags="cropui")
+        for k in (1, 2):
+            cv.create_line(a + (c - a) * k / 3, b, a + (c - a) * k / 3, d, fill="#7d8894", dash=(2, 4), tags="cropui")
+            cv.create_line(a, b + (d - b) * k / 3, c, b + (d - b) * k / 3, fill="#7d8894", dash=(2, 4), tags="cropui")
+        for hx, hy in ((a, b), ((a + c) / 2, b), (c, b), (a, (b + d) / 2), (c, (b + d) / 2), (a, d), ((a + c) / 2, d), (c, d)):
+            cv.create_rectangle(hx - r, hy - r, hx + r, hy + r, fill="white", outline=ui.INK, tags="cropui")
+        self._cropbar_text()
+
+    def _pv_xy(self, e):
+        """마우스 위치 → 원본 화소 위치"""
+        x0, y0, dw, dh = self.pv_geom
+        W0, H0 = self._crop_wh()
+        return min(max(0.0, (e.x - x0) / dw * W0), W0), min(max(0.0, (e.y - y0) / dh * H0), H0)
+
+    def _pv_part(self, e):
+        """마우스가 크롭 테두리의 어디인지: 'nw' 'e' … / 'in' / 'new'"""
+        x, y, w, h = self._draw_rect()
+        W0, H0 = self._crop_wh()
+        mx, my = self._pv_xy(e)
+        tol = ui.px(9) * W0 / max(1, self.pv_geom[2])
+        near_x, near_y = x - tol <= mx <= x + w + tol, y - tol <= my <= y + h + tol
+        p = ""
+        if near_x and near_y:
+            p += "n" if abs(my - y) <= tol else "s" if abs(my - y - h) <= tol else ""
+            p += "w" if abs(mx - x) <= tol else "e" if abs(mx - x - w) <= tol else ""
+        if p:
+            return p
+        if x < mx < x + w and y < my < y + h and not layout._is_full([x, y, w, h], W0, H0):
+            return "in"
+        return "new"
+
+    CURSORS = {"n": "sb_v_double_arrow", "s": "sb_v_double_arrow", "w": "sb_h_double_arrow", "e": "sb_h_double_arrow",
+               "nw": "top_left_corner", "ne": "top_right_corner", "sw": "bottom_left_corner", "se": "bottom_right_corner",
+               "in": "fleur", "new": "crosshair"}
+
+    def _pv_hover(self, e):
+        if self.crop_draw and self.pv_geom and not self.pv_drag:
+            self.pv.config(cursor=self.CURSORS[self._pv_part(e)])
 
     def _pv_press(self, e):
         if not self.crop_draw:
             self.toggle_play()
             return
-        self.draw_start = (e.x, e.y)
-        self.pv.coords(self.pv_sel, e.x, e.y, e.x, e.y)
-        self.pv.itemconfig(self.pv_sel, state="normal")
+        if self.pv_geom:
+            self.pv_drag = {"part": self._pv_part(e), "at": self._pv_xy(e), "r0": self._draw_rect(), "rect": None}
 
     def _pv_motion(self, e):
-        if self.crop_draw and self.draw_start and self.pv_geom:
-            x0, y0, dw, dh = self.pv_geom
-            ex = min(max(e.x, x0), x0 + dw)
-            ey = min(max(e.y, y0), y0 + dh)
-            self.pv.coords(self.pv_sel, self.draw_start[0], self.draw_start[1], ex, ey)
+        d = self.pv_drag
+        if not (self.crop_draw and d and self.pv_geom):
+            return
+        W0, H0 = self._crop_wh()
+        (ax, ay), (mx, my), (x, y, w, h), p = d["at"], self._pv_xy(e), d["r0"], d["part"]
+        if p == "new":
+            a, b, c, f = min(ax, mx), min(ay, my), max(ax, mx), max(ay, my)
+        elif p == "in":
+            a, b = min(max(0, x + mx - ax), W0 - w), min(max(0, y + my - ay), H0 - h)
+            c, f = a + w, b + h
+        else:
+            a, b, c, f = x, y, x + w, y + h
+            if "w" in p:
+                a = min(mx, c - 32)
+            if "e" in p:
+                c = max(mx, a + 32)
+            if "n" in p:
+                b = min(my, f - 32)
+            if "s" in p:
+                f = max(my, b + 32)
+        a, b = int(max(0, a)) // 2 * 2, int(max(0, b)) // 2 * 2
+        d["rect"] = [a, b, (min(W0, int(round(c))) - a) // 2 * 2, (min(H0, int(round(f))) - b) // 2 * 2]
+        if self.last_img is not None:
+            self._render(self.last_img, self.t)
 
     def _pv_release(self, e):
-        if not (self.crop_draw and self.draw_start and self.pv_geom):
+        d, self.pv_drag = self.pv_drag, None
+        if not (self.crop_draw and d and d["rect"]):
             return
-        x0, y0, dw, dh = self.pv_geom
-        ax, ay, bx, by = self.pv.coords(self.pv_sel)
-        self.draw_start = None
-        W0, H0 = self._crop_wh()
-        sx0 = (min(ax, bx) - x0) / dw * W0
-        sx1 = (max(ax, bx) - x0) / dw * W0
-        sy0 = (min(ay, by) - y0) / dh * H0
-        sy1 = (max(ay, by) - y0) / dh * H0
-        sx0, sy0 = max(0, int(sx0)) // 2 * 2, max(0, int(sy0)) // 2 * 2
-        sx1, sy1 = min(W0, int(round(sx1))), min(H0, int(round(sy1)))
-        w, h = (sx1 - sx0) // 2 * 2, (sy1 - sy0) // 2 * 2
-        if w < 32 or h < 32:
+        if d["rect"][2] < 32 or d["rect"][3] < 32:
             self.status("영역이 너무 작습니다. 다시 그려주세요.")
-            return
-        rect = [sx0, sy0, w, h]
-        if self.crop is None:
-            self.crop = {"W": W0, "H": H0, "segs": []}
-        dur = self._dur()
-        target = getattr(self, "crop_target", None)
-        self.crop_target = None
-        cur = target if target in self.crop["segs"] else \
-            next((sg for sg in self.crop["segs"] if sg["start"] <= self.t < sg["end"]
-                  and not layout._is_full(sg["rect"], W0, H0)), None)
-        whole = True
-        if target is not None and cur is target:
-            whole = False
-        elif cur is not None and len(self.crop["segs"]) > 1:
-            ans = messagebox.askyesnocancel(
-                APP_NAME, f"이 영역을 어디에 적용할까요?\n\n예: 영상 전체\n아니요: 지금 크롭 구간만 "
-                          f"({fftools.fmt_time(cur['start'])} ~ {fftools.fmt_time(cur['end'])})")
-            if ans is None:
-                self.show_at(self.t)
-                return
-            whole = ans
-        if whole:
-            self.crop["segs"] = [{"start": 0.0, "end": dur, "rect": rect, "on": True, "manual": True}]
         else:
-            cur.update({"rect": rect, "on": True, "manual": True})
-        self.crop_var.set(True)
-        self.s["auto_crop"] = True
+            self._crop_apply(d["rect"])
+        if self.last_img is not None:
+            self._render(self.last_img, self.t)
+
+    def _crop_apply(self, rect):
+        """그린 영역을 지금 위치의 크롭 구간에 적용 (구간이 없으면 만듦)"""
+        g = self._crop_at(self.t)
+        if g is None:
+            vis = self._crop_vis()
+            a = max([x["end"] for x in vis if x["end"] <= self.t] + [0.0])
+            b = min([x["start"] for x in vis if x["start"] > self.t] + [self._dur()])
+            g = self._crop_insert(a, b, rect)
+        g.update({"rect": list(rect), "on": True, "manual": True})
+        self.csel = g
+        self._crop_on()
         self._save_crop()
-        self.crop_draw = False
-        self.crop_btn.config(text="크롭 직접 지정")
+        self.draw_timeline()
+        self.status(f"{fftools.fmt_time(g['start'])} ~ {fftools.fmt_time(g['end'])} 구간의 크롭을 {rect[2]}x{rect[3]} 로 맞췄습니다.")
+
+    def _crop_on(self):
+        if not self.crop_var.get():
+            self.crop_var.set(True)
+            self.s["auto_crop"] = True
+            self._save_settings_only()
+
+    def _crop_insert(self, a, b, rect=None):
+        """a~b 에 새 크롭 구간. 이미 있던 구간은 겹치는 만큼 비켜남 (가운데에 넣으면 앞뒤 둘로 나뉨)"""
+        a, b = round(a, 2), round(b, 2)
+        W0, H0 = self.crop["W"], self.crop["H"]
+        if rect is None:
+            near = self._crop_at(a) or self._crop_at((a + b) / 2)
+            rect = near["rect"] if near else [0, 0, W0 // 2 * 2, H0 // 2 * 2]
+        out = []
+        for g in self._crop_segs():
+            if g["end"] <= a or g["start"] >= b:
+                out.append(g)
+                continue
+            for x, y in ((g["start"], a), (b, g["end"])):
+                if y - x >= 0.3:
+                    out.append({**g, "rect": list(g["rect"]), "start": x, "end": y})
+        new = {"start": a, "end": b, "rect": list(rect), "on": True, "manual": True}
+        self.crop["segs"] = out + [new]
+        self.crop["segs"].sort(key=lambda g: g["start"])
+        return new
+
+    def _crop_whole(self):
+        """지금 영역을 영상 전체에"""
+        rect = self._draw_rect()
+        self.crop["segs"] = [{"start": 0.0, "end": self._dur(), "rect": rect, "on": True, "manual": True}]
+        self.csel = self.crop["segs"][0]
+        self._crop_on()
+        self._save_crop()
         self.draw_timeline()
         self.show_at(self.t)
-        self.status(f"크롭 영역을 {'영상 전체' if whole else '이 구간'}에 지정했습니다 ({w}x{h}). "
-                    "프리뷰가 저장될 모습입니다.")
+        self.status("이 영역을 영상 전체에 적용했습니다. (되돌리기: Ctrl+Z)")
+
+    # ── 크롭 구간 목록 ──
+    def _crop_refresh(self):
+        self._ct_busy = True
+        t = self.ctree
+        t.delete(*t.get_children())
+        vis = self._crop_vis() if self.crop else []
+        if self.csel is not None and not any(g is self.csel for g in vis):
+            self.csel = next((g for g in vis if g["start"] <= self.csel["start"] < g["end"]), None)
+        for i, g in enumerate(vis):
+            on = g.get("on", True) and self.crop_var.get()
+            full = layout._is_full(g["rect"], self.crop["W"], self.crop["H"])
+            t.insert("", "end", iid=str(i), text=f"  크롭 {i + 1}", image=ui.chip(CROP_COLS[i % len(CROP_COLS)], dash=not on),
+                     tags=() if on else ("off",), values=(
+                         fftools.fmt_time(g["start"]), fftools.fmt_time(g["end"]),
+                         "전체 화면" if full else f"{g['rect'][2]}x{g['rect'][3]}", "켬" if on else "끔"))
+            if g is self.csel:
+                t.selection_set(str(i))
+                t.see(str(i))
+        self.crop_lbl.config(text="영상을 열면 자동으로 찾습니다." if not self.crop else
+                             f"{len(vis)}개  ·  구간마다 남길 영역을 다르게 둘 수 있습니다." if vis else
+                             "크롭 없음  ·  '구간 추가'나 '영역 그리기'로 만드세요.")
+        self.root.after_idle(lambda: setattr(self, "_ct_busy", False))
+
+    def _ctree_sel(self, _e=None):
+        sel = self.ctree.selection()
+        vis = self._crop_vis() if self.crop else []
+        if getattr(self, "_ct_busy", False) or not sel or int(sel[0]) >= len(vis):
+            return
+        self._crop_pick(vis[int(sel[0])])
+
+    def _crop_pick(self, g, move=True):
+        self.csel = g
+        if g is not None:
+            self.last_kind = "crop"
+            for i, x in enumerate(self._crop_vis()):
+                if x is g and self.ctree.selection() != (str(i),):
+                    self.ctree.selection_set(str(i))
+                    self.ctree.see(str(i))
+            if move and not g["start"] <= self.t < g["end"]:
+                self.pause()
+                self.show_at(g["start"])
+            v0, v1 = self.view
+            if g["end"] < v0 or g["start"] > v1:
+                self._set_view(g["start"] - (v1 - v0) * 0.1, g["start"] + (v1 - v0) * 0.9)
+        self.draw_timeline()
+
+    def _crop_need(self):
+        if not self.info or self.analysis is None or self.crop is None:
+            self.status("영상 분석이 끝난 뒤 할 수 있습니다.")
+            return False
+        return True
+
+    def _crop_target(self):
+        """버튼이 손댈 구간: 고른 것, 없으면 빨간 선이 있는 곳"""
+        g = self.csel if self.csel is not None else self._crop_at(self.t)
+        if g is None:
+            self.status("먼저 크롭 구간을 고르세요. (없으면 '구간 추가')")
+        return g
+
+    def crop_add_here(self):
+        if not self._crop_need():
+            return
+        t = min(self.t, self._dur())
+        cur = self._crop_at(t)
+        lim = cur["end"] if cur else min([g["start"] for g in self._crop_vis() if g["start"] > t] + [self._dur()])
+        if lim - t < 0.5:
+            self.status("이 위치에는 새 구간을 만들 자리가 부족합니다. 조금 앞으로 옮겨주세요.")
+            return
+        v0, v1 = self.view
+        self._crop_make(t, min(lim, t + max(5.0, (v1 - v0) * 0.15)))
+
+    def _crop_make(self, a, b):
+        g = self._crop_insert(a, b)
+        self.csel = g
+        self._crop_on()
+        self._save_crop()
+        self.show_side("crop")
+        self.t = g["start"]
+        if not self.crop_draw:
+            self.toggle_crop_draw()
+        else:
+            self._crop_pick(g, move=False)
+            self.show_at(self.t)
+        self.status("새 크롭 구간을 만들었습니다. 프리뷰에서 영역을 맞추고, 길이는 타임라인 크롭 줄의 양 끝을 끌어 조절하세요.")
+
+    def crop_split_here(self):
+        if self._crop_need():
+            g = self._crop_at(self.t)
+            if g is None:
+                self.status("빨간 선을 나눌 크롭 구간 위에 놓아주세요.")
+            else:
+                self._crop_split(g, self.t)
+
+    def crop_toggle_sel(self):
+        g = self._crop_need() and self._crop_target()
+        if g:
+            self._crop_toggle(g)
+
+    def crop_delete_sel(self):
+        g = self._crop_need() and self._crop_target()
+        if g:
+            self._crop_delete(g)
 
     def crop_all_off(self):
         if not self.crop or not self.crop.get("segs"):
@@ -1744,7 +2114,7 @@ class App:
         self._save_crop()
         self.draw_timeline()
         self.show_at(self.t)
-        self.status("이 영상의 크롭을 모두 껐습니다. (타임라인 크롭 줄을 클릭하면 구간별로 다시 켤 수 있어요 · 오른쪽 클릭: 나누기·합치기·다시 그리기)")
+        self.status("이 영상의 크롭을 모두 껐습니다. (오른쪽 '크롭 구간'에서 하나씩 다시 켤 수 있습니다)")
 
     def _display_loop(self):
         try:
@@ -1760,8 +2130,7 @@ class App:
                 elif kind != "play" and not self.player.playing:
                     self._render(img, t)
                     self.frames_shown += 1
-            if self.player.playing is False and self.play_btn.cget("text") != "▶ 재생":
-                self.play_btn.config(text="▶ 재생")
+            self._play_icon(self.player.playing)
         except Exception as e:
             errlog.write("프리뷰", f"{type(e).__name__}: {e}", path=self.path, exc=e)
             self.status(f"프리뷰 오류: {e}")
@@ -1801,6 +2170,8 @@ class App:
     def play(self, t=None):
         if not self.info:
             return
+        if self.crop_draw:
+            self.toggle_crop_draw()
         t = self.t if t is None else t
         if t >= self._dur() - 0.2:
             t = 0.0
@@ -1809,12 +2180,12 @@ class App:
         sp = dict(SPEEDS).get(self.speed_var.get(), 1.0)
         self.player.start(self.path, self.info, t, self._pv_size(), speed=sp, sound=self.sound_var.get(),
                           use_gpu=self.s.get("use_gpu", True))
-        self.play_btn.config(text="❚❚ 정지")
+        self._play_icon(True)
 
     def pause(self):
         if self.player.playing:
             self.player.stop()
-        self.play_btn.config(text="▶ 재생")
+        self._play_icon(False)
 
     def toggle_play(self):
         if self.player.playing:
@@ -1849,7 +2220,7 @@ class App:
             return
         ks = e.keysym
         ch = HANGUL_KEYS.get(e.char, e.char.lower() if e.char else "")
-        shift = bool(e.state & 0x1)
+        shift, ctrl = bool(e.state & 0x1), bool(e.state & 0x4)
         if ks == "space":
             self.toggle_play()
         elif ks == "Left":
@@ -1869,7 +2240,20 @@ class App:
         elif ks == "End":
             self.step(self._dur() - self.t - 0.1)
         elif ks == "Delete":
-            self.delete_seg()
+            if self.last_kind == "crop" and self.csel is not None:
+                self.crop_delete_sel()
+            else:
+                self.delete_seg()
+        elif ctrl and ch in ("z", "\x1a") or ctrl and ks.lower() == "z":
+            self.redo() if shift else self.undo()
+        elif ctrl and ks.lower() == "y":
+            self.redo()
+        elif ctrl:
+            return
+        elif ks in ("Return", "Escape") and self.crop_draw:
+            self.toggle_crop_draw()
+        elif ch == "c":
+            self.toggle_crop_draw()
         elif ch == "x":
             self.toggle()
         elif ch == "i":
@@ -1887,23 +2271,31 @@ class App:
         self.segs.sort(key=lambda s: (s["start"], s["end"]))
         self.tree.delete(*self.tree.get_children())
         for i, s in enumerate(self.segs):
-            tags = () if s.get("cut") else ("keep",)
-            self.tree.insert("", "end", iid=str(i), tags=tags, values=(
-                i + 1, analyzer.KINDS.get(s["kind"], s["kind"]), fftools.fmt_time(s["start"], True),
-                f"{s['end'] - s['start']:.1f}초", "자르기" if s.get("cut") else "살리기"))
+            cut = bool(s.get("cut"))
+            self.tree.insert("", "end", iid=str(i), tags=() if cut else ("keep",), text="  " + analyzer.KINDS.get(s["kind"], s["kind"]),
+                             image=ui.chip(analyzer.KIND_COLORS.get(s["kind"], "#999999"), dash=not cut), values=(
+                                 fftools.fmt_time(s["start"], True), f"{s['end'] - s['start']:.1f}초",
+                                 "자르기" if cut else "살리기"))
         if self.sel is not None and self.sel < len(self.segs):
             self.tree.selection_set(str(self.sel))
             self.tree.see(str(self.sel))
+        self._toggle_label()
         self._summary()
         self.draw_timeline()
+
+    def _toggle_label(self):
+        """고른 구간에 맞춰 '자르기' ↔ '살리기'"""
+        s = self._cur()
+        keep = bool(s and s.get("cut"))
+        self.toggle_btn.config(text=" 살리기" if keep else " 자르기", image=ui.icon("keep" if keep else "cut"))
 
     def _summary(self):
         if not self.info or self.analysis is None:
             return
         cuts = [s for s in self.segs if s.get("cut")]
         keep = sum(b - a for a, b in analyzer.keep_ranges(self.segs, self.info["duration"]))
-        self.sum_lbl.config(text=f"자를 구간 {len(cuts)}개 · 총 {fftools.fmt_time(self.info['duration'] - keep)} 삭제\n"
-                                 f"결과 길이 {fftools.fmt_time(keep)}  (원본 {fftools.fmt_time(self.info['duration'])})")
+        self.sum_lbl.config(text=f"{len(cuts)}개 · {fftools.fmt_time(self.info['duration'] - keep)} 삭제   →   "
+                                 f"결과 {fftools.fmt_time(keep)}  (원본 {fftools.fmt_time(self.info['duration'])})")
 
     def _tree_sel(self, _e=None):
         sel = self.tree.selection()
@@ -1916,7 +2308,9 @@ class App:
         if i is None or not (0 <= i < len(self.segs)):
             return
         self.sel = i
+        self.last_kind = "cut"
         s = self.segs[i]
+        self._toggle_label()
         if not from_tree:
             self.tree.selection_set(str(i))
             self.tree.see(str(i))
@@ -1998,9 +2392,7 @@ class App:
             self.sel = self.segs.index(cur)
         self._save_state()
         self.refresh()
-        s = self._cur()
-        if s:
-            self.toggle_btn.config(text="살리기 (X)" if s.get("cut") else "자르기 (X)")
+        self._note()
 
     def _save_state(self):
         if self.path and self.analysis:
@@ -2156,21 +2548,38 @@ class App:
                     c.create_rectangle(xe - 4, LANE_Y + LANE_H / 2 - 16, xe + 4, LANE_Y + LANE_H / 2 + 16,
                                        fill="white", outline="#222")
                     c.create_line(xe, LANE_Y + LANE_H / 2 - 8, xe, LANE_Y + LANE_H / 2 + 8, fill="#555")
-        if self.crop:
-            W0, H0 = self.crop["W"], self.crop["H"]
-            for sg in self.crop.get("segs", []):
-                if layout._is_full(sg["rect"], W0, H0) or sg["end"] < v0 or sg["start"] > v1:
-                    continue
-                xa, xb = self._x(sg["start"]), max(self._x(sg["start"]) + 2, self._x(sg["end"]))
-                on = sg.get("on", True) and self.crop_var.get()
-                if on:
-                    c.create_rectangle(xa, CROP_Y, xb, CROP_Y + CROP_H, fill="#3d8bd9", outline="")
-                else:
-                    c.create_rectangle(xa + 1, CROP_Y + 1, xb - 1, CROP_Y + CROP_H - 1, outline="#6f7680",
-                                       dash=(3, 2))
-                if xb - xa > 90:
-                    c.create_text(xa + 4, CROP_Y + CROP_H / 2, text="크롭" if on else "크롭 꺼짐", anchor="w",
-                                  fill="white", font=("맑은 고딕", 7))
+        c.create_rectangle(self._x(0), CROP_Y, self._x(d), CROP_Y + CROP_H, fill="#1a1d22", outline="")
+        vis = self._crop_vis() if self.crop else []
+        for i, sg in enumerate(vis):
+            if sg["end"] < v0 or sg["start"] > v1:
+                continue
+            xa, xb = self._x(sg["start"]), max(self._x(sg["start"]) + 3, self._x(sg["end"]))
+            on = sg.get("on", True) and self.crop_var.get()
+            col = CROP_COLS[i % len(CROP_COLS)]
+            if on:
+                c.create_rectangle(xa, CROP_Y + 1, xb - 1, CROP_Y + CROP_H - 1, fill=col, outline="")
+            else:
+                c.create_rectangle(xa + 1, CROP_Y + 2, xb - 2, CROP_Y + CROP_H - 2, outline="#6f7680", dash=(3, 2))
+            lx = max(xa, 0) + 9
+            room = min(xb, w) - lx
+            full = layout._is_full(sg["rect"], self.crop["W"], self.crop["H"])
+            txt = f"크롭 {i + 1}" + ("" if on else " (끔)")
+            if room > 150:
+                txt += "  ·  " + ("전체 화면" if full else f"{sg['rect'][2]}x{sg['rect'][3]}")
+            if room > 48:
+                c.create_text(lx, CROP_Y + CROP_H / 2, text=txt, anchor="w", fill="white" if on else SUB, font=FONT_S)
+            elif room > 12:
+                c.create_text((max(xa, 0) + min(xb, w)) / 2, CROP_Y + CROP_H / 2, text=str(i + 1), fill="white" if on else SUB,
+                              font=FONT_S)
+            if sg is self.csel:
+                c.create_rectangle(xa, CROP_Y, xb, CROP_Y + CROP_H, outline="white", width=2)
+                for xe in (xa, xb):
+                    c.create_rectangle(xe - 3, CROP_Y + 4, xe + 3, CROP_Y + CROP_H - 4, fill="white", outline="#222")
+        if self.crop is not None and not vis:
+            c.create_text(w / 2, CROP_Y + CROP_H / 2, text="여기를 끌면 크롭 구간이 만들어집니다", fill=ui.DIM, font=FONT_S)
+        if self.drag and self.drag[0] == "cnew":
+            xa, xb = sorted((self._x(self.drag[1]), self._x(self.drag[2])))
+            c.create_rectangle(xa, CROP_Y, xb, CROP_Y + CROP_H, fill="#ffffff", stipple="gray50", outline="white", width=2)
         x_end = self._x(d)
         if x_end < w:
             c.create_rectangle(x_end, LANE_Y, w, RES_Y + RES_H, fill=TL_BG, outline="")
@@ -2217,7 +2626,7 @@ class App:
             hit = self._crop_edge_hit(e.x)
         if on_crop and not getattr(self, "_crop_hint", False):
             self._crop_hint = True
-            self.status("크롭 줄: 클릭 = 켜기/끄기 · 경계 끌기 = 구간 조정 · 오른쪽 클릭 = 나누기·합치기·영역 다시 그리기·새 구간")
+            self.status("크롭 줄: 끌기 = 새 크롭 구간 · 양 끝 끌기 = 길이 조절 · 두 번 클릭 = 영역 맞추기 · 오른쪽 클릭 = 더 많은 기능")
         elif not on_crop:
             self._crop_hint = False
         self.tl.config(cursor="sb_h_double_arrow" if hit else ("hand2" if e.y < RULER_H else ""))
@@ -2233,16 +2642,8 @@ class App:
                 self.drag = ("cedge",) + ch
                 self.show_at(ch[0], fast=True)
                 return
-            t = self._t(e.x)
-            for sg in self.crop.get("segs", []):
-                if sg["start"] <= t < sg["end"] and not layout._is_full(sg["rect"], self.crop["W"], self.crop["H"]):
-                    sg["on"] = not sg.get("on", True)
-                    self._save_crop()
-                    self.draw_timeline()
-                    self.show_at(t)
-                    self.status(f"{fftools.fmt_time(sg['start'])}~{fftools.fmt_time(sg['end'])} 크롭을 "
-                                f"{'켰습니다' if sg['on'] else '껐습니다'}.")
-                    return
+            self.drag = ("cpress", min(max(0.0, self._t(e.x)), self._dur()), e.x)
+            return
         hit = self._edge_hit(e.x, e.y)
         if hit:
             i, which, _ = hit
@@ -2274,6 +2675,17 @@ class App:
         if self.drag[0] == "scrub":
             self.show_at(t, fast=True)
             return
+        if self.drag[0] == "cpress":
+            if abs(e.x - self.drag[2]) < 6:
+                return
+            self.drag = ("cnew", self.drag[1], t)
+        if self.drag[0] == "cnew":
+            self.drag = ("cnew", self.drag[1], t)
+            self.draw_timeline()
+            self.show_at(t, fast=True)
+            a, b = sorted(self.drag[1:3])
+            self.status(f"새 크롭 구간 {fftools.fmt_time(a, True)} ~ {fftools.fmt_time(b, True)}")
+            return
         if self.drag[0] == "cedge":
             _, t0, left, right = self.drag
             lo = (left["start"] + 0.5) if left else max([g["end"] for g in self.crop["segs"]
@@ -2282,11 +2694,11 @@ class App:
                                                           if g is not left and g["start"] >= t0 - 1e-6] + [d])
             nt = round(min(max(t, lo), hi), 2)
             if left:
+                left["manual"] = self._real(left)
                 left["end"] = nt
-                left["manual"] = True
             if right:
+                right["manual"] = self._real(right)
                 right["start"] = nt
-                right["manual"] = True
             self.drag = ("cedge", nt, left, right)
             self.draw_timeline()
             self.show_at(nt, fast=True)
@@ -2314,7 +2726,31 @@ class App:
             self._changed(seg)
         elif self.drag and self.drag[0] == "cedge":
             self._save_crop()
+        elif self.drag and self.drag[0] == "cpress":
+            t, self.drag = self.drag[1], None
+            g = self._crop_at(t)
+            if g is not None:
+                self.show_side("crop")
+            self._crop_pick(g, move=False)
+            self.show_at(t)
+        elif self.drag and self.drag[0] == "cnew":
+            a, b = sorted(self.drag[1:3])
+            self.drag = None
+            if b - a >= 0.5:
+                self._crop_make(a, b)
+            else:
+                self.draw_timeline()
         self.drag = None
+
+    def _tl_double(self, e):
+        if self.info and self.crop and CROP_Y - 2 <= e.y <= CROP_Y + CROP_H + 2:
+            g = self._crop_at(self._t(e.x))
+            if g is not None:
+                self._crop_pick(g)
+                if not self.crop_draw:
+                    self.toggle_crop_draw()
+            return
+        self._set_view(0, self._dur())
 
     # ── 크롭 구간 손보기 ──
     def _crop_segs(self):
@@ -2326,8 +2762,7 @@ class App:
     def _crop_edge_hit(self, x):
         """크롭 줄에서 구간 끝/시작 가까이(6px) → (경계 시각, 왼쪽 구간, 오른쪽 구간)"""
         segs = self._crop_segs()
-        W0, H0 = self.crop["W"], self.crop["H"]
-        vis = [g for g in segs if not layout._is_full(g["rect"], W0, H0)]
+        vis = self._crop_vis()
         best = None
         for g in vis:
             for which in ("start", "end"):
@@ -2340,7 +2775,7 @@ class App:
         tt = best[1]
         left = next((g for g in segs if abs(g["end"] - tt) < 0.02), None)
         right = next((g for g in segs if abs(g["start"] - tt) < 0.02), None)
-        if left is not None and layout._is_full(left["rect"], W0, H0) and right is not None:
+        if left is not None and not self._real(left) and right is not None:
             left = None if abs(tt) < 1e-6 else left
         if tt <= 0.01 and right is not None:
             left = None
@@ -2361,15 +2796,14 @@ class App:
             W0, H0 = self._crop_wh()
             self.crop = {"W": W0, "H": H0, "segs": []}
         segs = self._crop_segs()
-        W0, H0 = self.crop["W"], self.crop["H"]
-        sg = next((g for g in segs if g["start"] <= t < g["end"] and not layout._is_full(g["rect"], W0, H0)), None)
-        m = tk.Menu(self.root, tearoff=0, bg=PANEL2, fg=TEXT, activebackground=ACCENT_D, activeforeground="white")
+        sg = self._crop_at(t)
+        m = ui.dark_menu(self.root)
         if sg is not None:
             i = segs.index(sg)
             prev = segs[i - 1] if i > 0 else None
             nxt = segs[i + 1] if i + 1 < len(segs) else None
             m.add_command(label=f"여기서 구간 나누기 ({fftools.fmt_time(t)})", command=lambda: self._crop_split(sg, t))
-            m.add_command(label="이 구간 영역 다시 그리기", command=lambda: self._crop_redraw(sg, t))
+            m.add_command(label="이 구간 영역 맞추기", command=lambda: self._crop_redraw(sg, t))
             m.add_command(label="이 구간 크롭 끄기" if sg.get("on", True) else "이 구간 크롭 켜기",
                           command=lambda: self._crop_toggle(sg))
             m.add_separator()
@@ -2380,15 +2814,15 @@ class App:
             m.add_separator()
             m.add_command(label="이 구간 지우기 (크롭 안 함)", command=lambda: self._crop_delete(sg))
         else:
-            m.add_command(label="여기에 크롭 구간 만들기", command=lambda: self._crop_new(t))
+            m.add_command(label="여기에 크롭 구간 만들기", command=lambda: (self.show_at(t), self.crop_add_here()))
         try:
             m.tk_popup(e.x_root, e.y_root)
         finally:
             m.grab_release()
 
     def _crop_done(self, msg, t=None):
+        self._crop_on()
         self._save_crop()
-        self.crop_var.set(True)
         self.draw_timeline()
         self.show_at(self.t if t is None else t)
         self.status(msg)
@@ -2403,14 +2837,14 @@ class App:
         sg["end"] = round(t, 2)
         sg["manual"] = new["manual"] = True
         self.crop["segs"].append(new)
-        self._crop_done(f"{fftools.fmt_time(t)}에서 크롭 구간을 나눴습니다. 오른쪽 클릭 → '영역 다시 그리기'로 따로 지정하세요.", t)
+        self.csel = new
+        self._crop_done(f"{fftools.fmt_time(t)}에서 크롭 구간을 나눴습니다. '영역 그리기'로 뒤쪽 영역을 따로 맞추세요.", t)
 
     def _crop_redraw(self, sg, t):
-        self.show_at(min(max(t, sg["start"]), sg["end"] - 0.05))
+        self.t = min(max(t, sg["start"]), sg["end"] - 0.05)
+        self.csel = sg
         self.crop_draw = False
         self.toggle_crop_draw()
-        self.crop_target = sg
-        self.status(f"{fftools.fmt_time(sg['start'])}~{fftools.fmt_time(sg['end'])} 구간에 쓸 영역을 프리뷰에서 끌어 그리세요.")
 
     def _crop_toggle(self, sg):
         sg["on"] = not sg.get("on", True)
@@ -2427,22 +2861,6 @@ class App:
     def _crop_delete(self, sg):
         self.crop["segs"].remove(sg)
         self._crop_done("이 구간은 크롭하지 않습니다.")
-
-    def _crop_new(self, t):
-        segs = self._crop_segs()
-        W0, H0 = self.crop["W"], self.crop["H"]
-        real = [g for g in segs if not layout._is_full(g["rect"], W0, H0)]
-        a = max([g["end"] for g in real if g["end"] <= t] + [0.0])
-        b = min([g["start"] for g in real if g["start"] > t] + [self._dur()])
-        # 겹치는 '전체 화면' 구간은 정리
-        self.crop["segs"] = [g for g in segs if not (layout._is_full(g["rect"], W0, H0)
-                                                    and g["start"] < b and g["end"] > a)]
-        near = min(real, key=lambda g: min(abs(g["start"] - t), abs(g["end"] - t)), default=None)
-        rect = list(near["rect"]) if near else [0, 0, W0 // 2 * 2, H0 // 2 * 2]
-        new = {"start": round(a, 2), "end": round(b, 2), "rect": rect, "on": True, "manual": True}
-        self.crop["segs"].append(new)
-        self._crop_done("크롭 구간을 만들었습니다.", t)
-        self._crop_redraw(new, t)
 
     # ════════════════ 저장 ════════════════
     def pick_dir(self):
@@ -2669,7 +3087,8 @@ class App:
 
     def open_errlog(self):
         self.err_new = 0
-        self.err_btn.config(text="오류 기록", style="TButton")
+        self.err_btn.config(text="오류 기록")
+        self.err_btn.pack_forget()
         w = getattr(self, "err_win", None)
         if w is not None and w.winfo_exists():
             w.show()
@@ -2825,7 +3244,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(f, text="화면 배치", style="Head.TLabel").grid(row=r, column=0, columnspan=2, sticky="w",
                                                             pady=(14, 0))
         r += 1
-        self.qpos = tk.StringVar(value=app.s.get("queue_pos", "top"))
+        self.qpos = tk.StringVar(value=app.s.get("queue_pos", "left"))
         pf = ttk.Frame(f, style="Panel.TFrame")
         pf.grid(row=r, column=0, columnspan=2, sticky="w")
         ttk.Label(pf, text="영상 목록 위치", style="Panel.TLabel").pack(side="left")
@@ -2886,7 +3305,7 @@ class SettingsDialog(tk.Toplevel):
         s["shade_on"] = self.shade_on.get()
         s["use_gpu"] = self.gpu.get()
         s["encoder"] = next((k for k, n in self.enc_names if n == self.enc.get()), "auto")
-        pos_changed = self.qpos.get() != s.get("queue_pos", "top")
+        pos_changed = self.qpos.get() != s.get("queue_pos", "left")
         s["queue_pos"] = self.qpos.get()
         save_settings(s)
         self.destroy()
@@ -3429,6 +3848,54 @@ def _bulk_test(app, pump):
     return ok
 
 
+def _multi_crop_test(app, pump):
+    """크롭 구간 여러 개: 크롭 줄을 끌어 가운데에 새 구간 → 영역 따로 → 저장 결과가 구간마다 다른지, 실행 취소"""
+    import tempfile
+    E = type("E", (), {})
+    d = app._dur()
+    app._set_view(0, d)
+    a = E()
+    a.x, a.y, a.state = app._x(8.0), CROP_Y + 5, 0
+    app._tl_press(a)
+    a.x = app._x(13.0)
+    app._tl_motion(a)
+    app._tl_release(a)
+    pump(0.8)
+    v = app._crop_vis()
+    three = len(v) == 3 and app.csel is v[1] and app.crop_draw and abs(v[1]["start"] - 8) < 0.2 and abs(v[1]["end"] - 13) < 0.2
+    W0, H0 = app.crop["W"], app.crop["H"]
+    old = list(v[0]["rect"])
+    # 오른쪽 아래 모서리를 안쪽으로 끌어 크기만 줄임
+    gx, gy, gw, gh = app.pv_geom
+    x, y, w, h = v[1]["rect"]
+    a.x, a.y = gx + (x + w) / W0 * gw, gy + (y + h) / H0 * gh
+    app._pv_press(a)
+    a.x, a.y = gx + (x + w * 0.6) / W0 * gw, gy + (y + h * 0.6) / H0 * gh
+    app._pv_motion(a)
+    app._pv_release(a)
+    app.toggle_crop_draw()
+    v = app._crop_vis()
+    sized = abs(v[1]["rect"][2] - w * 0.6) <= W0 * 0.02 and v[0]["rect"] == old and v[2]["rect"] == old
+    rows = len(app.ctree.get_children()) == 3
+    app.undo()
+    back = app._crop_vis()[1]["rect"] == old
+    app.redo()
+    v = app._crop_vis()
+    again = v[1]["rect"] != old
+    out = os.path.join(tempfile.mkdtemp(prefix="videocut_mcrop_"), "out.mp4")
+    segs = layout.active_segs(app.crop)
+    exporter.export(app.path, app.info, [], out, "encode", dict(app.s), crop={"W": W0, "H": H0, "segs": segs})
+    seen = []
+    if os.path.isfile(out):
+        for t in (5.0, 10.5, min(d - 1, 18.0)):
+            im = np.asarray(fftools.frame_at(out, t, width=W0 // 2 * 2).convert("L"))
+            cols = np.where(im.max(axis=0) > 40)[0]
+            seen.append(int(cols[-1] - cols[0] + 1) if len(cols) else 0)
+    px_ok = len(seen) == 3 and seen[1] < seen[0] * 0.8 and seen[2] > seen[1]
+    print("multi crop:", three, sized, rows, "undo:", back, again, "out widths:", seen, px_ok, flush=True)
+    return three and sized and rows and back and again and px_ok
+
+
 def _ui_test(app, root):
     """화면 쪽 점검: 테스트 영상을 열어 목록·타임라인·끌기·재생·탐색 확인"""
     import glob
@@ -3534,7 +4001,7 @@ def _ui_test(app, root):
     for dp, dn, fn in os.walk(wroot):
         print("  work:", dp, sorted(fn), flush=True)
     stop_ok = it0["state"] == "paused" and saved.get("state") == "paused" and it0.get("pct", 0) > 0.1
-    btn_ok = app.export_btn.cget("text").startswith("이어서")
+    btn_ok = app.export_btn.cget("text").strip().startswith("이어서")
     app.export_all()
     first_pct = None
     end = time.time() + 300
@@ -3564,6 +4031,7 @@ def _ui_test(app, root):
     app._pv_motion(ev)
     app._pv_release(ev)
     pump(1.0)
+    app.toggle_crop_draw()
     cs = app.crop and app.crop.get("segs")
     print("manual crop:", cs, flush=True)
     W0 = app.crop["W"] if app.crop else 0
@@ -3588,6 +4056,7 @@ def _ui_test(app, root):
     cseg_ok = two and moved and merged and saved_split and len(saved_split["segs"]) == 2
     print("crop seg edit:", two, moved, merged, flush=True)
     manual_ok = manual_ok and cseg_ok
+    manual_ok = _multi_crop_test(app, pump) and manual_ok
     app.crop_all_off()
     manual_ok = manual_ok and layout.rect_at(app.crop, 5.0) is None
     # 변환 기록: 앞에서 내보낸 것들이 쌓였는지, 창이 그려지는지
@@ -3607,7 +4076,7 @@ def _ui_test(app, root):
     app.log_win._close()
     # 목록 보기·위치, 오른쪽 끌기로 타임라인 이동, 여러 개 한꺼번에 빼기
     app.set_qview("simple")
-    simple_ok = tuple(app.qtree["displaycolumns"]) == ("chk", "name", "state")
+    simple_ok = app.qtree.mode == "simple"
     app.set_qview("detail")
     _shot = os.environ.get("VC_SHOT")
     if _shot:
