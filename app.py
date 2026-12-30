@@ -2117,6 +2117,7 @@ class App:
         self.status("이 영상의 크롭을 모두 껐습니다. (오른쪽 '크롭 구간'에서 하나씩 다시 켤 수 있습니다)")
 
     def _display_loop(self):
+        seq0, d = self.shown_seq, None
         try:
             d = self.slot.get()
             if d and d[0] != self.shown_seq:
@@ -2134,7 +2135,8 @@ class App:
         except Exception as e:
             errlog.write("프리뷰", f"{type(e).__name__}: {e}", path=self.path, exc=e)
             self.status(f"프리뷰 오류: {e}")
-        self.root.after(15, self._display_loop)
+        busy = self.player.playing or self.drag or self.pv_drag or d and d[0] != seq0
+        self.root.after(15 if busy else 40, self._display_loop)      # 가만히 있을 때는 덜 자주 확인
 
     def _after_play_frame(self, t):
         self._update_time()
@@ -3848,6 +3850,19 @@ def _bulk_test(app, pump):
     return ok
 
 
+def _speed_test(app):
+    """타임라인을 다시 그리는 시간 — 화면 부품이 무거워지면 여기서 걸림"""
+    import time
+    app.root.update()
+    t = time.perf_counter()
+    for _ in range(15):
+        app.draw_timeline()
+        app.root.update()
+    ms = (time.perf_counter() - t) / 15 * 1000
+    print(f"draw speed: {ms:.1f} ms", flush=True)
+    return ms < 90
+
+
 def _multi_crop_test(app, pump):
     """크롭 구간 여러 개: 크롭 줄을 끌어 가운데에 새 구간 → 영역 따로 → 저장 결과가 구간마다 다른지, 실행 취소"""
     import tempfile
@@ -4057,6 +4072,7 @@ def _ui_test(app, root):
     print("crop seg edit:", two, moved, merged, flush=True)
     manual_ok = manual_ok and cseg_ok
     manual_ok = _multi_crop_test(app, pump) and manual_ok
+    manual_ok = _speed_test(app) and manual_ok
     app.crop_all_off()
     manual_ok = manual_ok and layout.rect_at(app.crop, 5.0) is None
     # 변환 기록: 앞에서 내보낸 것들이 쌓였는지, 창이 그려지는지

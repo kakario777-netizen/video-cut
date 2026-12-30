@@ -9,10 +9,15 @@ import threading
 NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
-def popen(*a, **k):
+LOWER = 0x4000 if sys.platform == "win32" else 0      # 우선순위 낮춤: 분석·인코딩 중에도 PC 와 화면이 버벅이지 않게
+
+
+def popen(*a, fast=False, **k):
     """subprocess.Popen + 메모리가 잠깐 모자라 실행이 안 될 때(WinError 8·1455) 정리 후 몇 번 다시 시도"""
     import gc
     import time
+    if LOWER and not fast:
+        k["creationflags"] = k.get("creationflags", 0) | LOWER
     for i in range(4):
         try:
             return subprocess.Popen(*a, **k)
@@ -55,9 +60,10 @@ def available():
     return bool(FFMPEG and FFPROBE)
 
 
-def run(args, timeout=None):
+def run(args, timeout=None, fast=False):
     """짧은 명령 실행 → (returncode, stdout bytes, stderr text)"""
-    p = popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    p = popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, creationflags=NOWIN,
+              fast=fast)
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

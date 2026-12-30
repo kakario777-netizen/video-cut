@@ -107,7 +107,8 @@ class Player:
                   ["-ss", f"{t0:.3f}", "-i", path, "-an", "-sn", "-dn", "-vf", vf, "-f", "rawvideo", "-"]
             try:
                 p = fftools.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     stdin=subprocess.DEVNULL, creationflags=fftools.NOWIN, bufsize=fsz * 2)
+                                     stdin=subprocess.DEVNULL, creationflags=fftools.NOWIN, bufsize=fsz * 2,
+                                  fast=True)
             except Exception:
                 p = None
                 continue
@@ -137,7 +138,7 @@ class Player:
                 a += ["-af", af]
             try:
                 self.aproc = fftools.popen(a + [path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                              stderr=subprocess.DEVNULL, creationflags=fftools.NOWIN)
+                                              stderr=subprocess.DEVNULL, creationflags=fftools.NOWIN, fast=True)
             except Exception:
                 self.aproc = None
             if gen != self.gen:             # 소리를 띄우는 사이 정지됨
@@ -195,7 +196,7 @@ class Scrubber:
                 rc, out, _ = fftools.run([fftools.FFMPEG, "-v", "error", "-nostdin", "-threads", "0",
                                           "-ss", f"{max(0.0, t):.3f}", "-i", path, "-frames:v", "1", "-an", "-sn",
                                           "-vf", f"scale={w}:{h}:flags=bilinear,format=rgb24",
-                                          "-f", "rawvideo", "-"], timeout=20)
+                                          "-f", "rawvideo", "-"], timeout=20, fast=True)
             except Exception:
                 continue
             if len(out) >= w * h * 3:

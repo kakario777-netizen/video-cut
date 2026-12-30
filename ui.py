@@ -168,9 +168,10 @@ def chip(color, w=12, h=12, r=3, dash=False):
     return _keep[key]
 
 
-def _round(fill, r=7, line=None, size=None):
-    """모서리만 둥근 네모 (늘려 쓰는 버튼 바탕)"""
-    key = ("round", fill, r, line, size)
+def _round(fill, r=7, line=None, size=None, wide=(320, 72)):
+    """모서리만 둥근 네모 (버튼 바탕). ttk 는 가운데를 타일처럼 반복해 그리므로, 가운데가 작으면 버튼 하나에
+    수백 번을 그려 화면 전체가 느려짐 → 가운데를 버튼보다 크게 만들어 한 번에 그리게 함"""
+    key = ("round", fill, r, line, size, wide)
     if key not in _keep:
         R = px(r)
         s = size or (R * 2 + 4)
@@ -178,7 +179,15 @@ def _round(fill, r=7, line=None, size=None):
         d = ImageDraw.Draw(im)
         d.rounded_rectangle([0, 0, s * 4 - 1, s * 4 - 1], R * 4, fill=rgb(fill) + (255,) if fill else None,
                             outline=rgb(line) + (255,) if line else None, width=4 if line else 0)
-        _keep[key] = ImageTk.PhotoImage(im.resize((s, s), Image.LANCZOS), master=_root)
+        im = im.resize((s, s), Image.LANCZOS)
+        W, H = max(s, px(wide[0])), max(s, px(wide[1]))
+        k = s // 2
+        big = im.resize((W, H), Image.NEAREST, box=(k, k, k + 1, k + 1))
+        for x0, x1, X0, X1 in ((0, k, 0, k), (k, k + 1, k, W - k), (s - k, s, W - k, W)):
+            for y0, y1, Y0, Y1 in ((0, k, 0, k), (k, k + 1, k, H - k), (s - k, s, H - k, H)):
+                if X1 > X0 and Y1 > Y0:
+                    big.paste(im.resize((X1 - X0, Y1 - Y0), Image.NEAREST, box=(x0, y0, x1, y1)), (X0, Y0))
+        _keep[key] = ImageTk.PhotoImage(big, master=_root)
     return _keep[key]
 
 
@@ -223,7 +232,7 @@ def _button_style(st, name, bg, normal, hover, press, fg, disabled=None, pad=(10
         states.append(("selected", _round(on, r)))
     states += [("pressed", _round(press, r)), ("active", _round(hover, r, line))]
     st.element_create(el, "image", _round(normal, r, line), *states, border=px(r) + 1, padding=0,
-                      sticky="nsew")
+                      sticky="nsew", width=px(r) * 2 + 2, height=px(r) * 2 + 2)
     st.layout(name, [(el, {"sticky": "nsew", "children": [("Button.padding", {"sticky": "nsew", "children": [
         ("Button.label", {"sticky": "nsew"})]})]})])
     st.configure(name, background=bg, foreground=fg, font=font, padding=tuple(px(p) for p in pad), borderwidth=0,
@@ -280,7 +289,7 @@ def theme(root):
         st.map(n, background=[], foreground=[("disabled", DIM)])
     # 입력칸
     st.element_create("Field.bg", "image", _round(PANEL2, 6, LINE), ("focus", _round(PANEL2, 6, ACCENT_D)),
-                      border=px(6) + 1, padding=0, sticky="nsew")
+                      border=px(6) + 1, padding=0, sticky="nsew", width=px(6) * 2 + 2, height=px(6) * 2 + 2)
     st.layout("TEntry", [("Field.bg", {"sticky": "nsew", "children": [("Entry.padding", {"sticky": "nsew", "children": [
         ("Entry.textarea", {"sticky": "nsew"})]})]})])
     st.configure("TEntry", foreground=TEXT, fieldbackground=PANEL2, padding=(px(7), px(4)))
@@ -306,8 +315,9 @@ def theme(root):
     for o in ("Vertical", "Horizontal"):
         el = o + "Thumb.img"
         w = px(9)
-        st.element_create(el, "image", _round("#444b57", 4, size=w), ("pressed", _round(SUB, 4, size=w)),
-                          ("active", _round("#5a6270", 4, size=w)), border=px(4), sticky="nsew",
+        big = (9, 700) if o == "Vertical" else (1200, 9)
+        st.element_create(el, "image", _round("#444b57", 4, size=w, wide=big), ("pressed", _round(SUB, 4, size=w, wide=big)),
+                          ("active", _round("#5a6270", 4, size=w, wide=big)), border=px(4), sticky="nsew",
                           width=w, height=w)
         st.layout(o + ".TScrollbar", [(o + ".Scrollbar.trough", {"sticky": "ns" if o == "Vertical" else "ew", "children": [
             (el, {"expand": "1", "sticky": "nsew"})]})])

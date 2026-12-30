@@ -96,7 +96,7 @@ def _decode_cmd(path, fps, mode, tiv, thumb_file):
         head = f"[0:v]{sw}"
     else:
         # cpu: 루프 필터를 건너뛰어 디코딩을 빠르게 (분석용이라 화질 영향 없음)
-        pre = ["-threads", "0", "-skip_loop_filter", "all"]
+        pre = ["-threads", str(max(1, (os.cpu_count() or 4) - 2)), "-skip_loop_filter", "all"]
         head = f"[0:v]{sw}"
     if mode != "cuda_scale":
         head += ",format=yuv420p"   # split 앞에서 컬러 유지 (gray 로 묶이지 않게)
